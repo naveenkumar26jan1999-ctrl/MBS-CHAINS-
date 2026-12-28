@@ -323,6 +323,76 @@ async function wipeSubcollections(shopId) {
   return emailLower;
 }
 
+function subscribeUsers(shopId, { onUsers, onError }) {
+  if (!db || !shopId) return () => {};
+  return onSnapshot(
+    collection(db, 'shops', shopId, 'users'),
+    snap => {
+      const list = [];
+      snap.forEach(d => list.push({ _id: d.id, ...d.data() }));
+      list.sort((a, b) => String(a.username || a._id).localeCompare(String(b.username || b._id)));
+      onUsers(list, snap.metadata);
+    },
+    err => {
+      const info = handleFirestoreError(err, OperationType.LIST, `shops/${shopId}/users`);
+      if (onError) onError(info);
+    }
+  );
+}
+
+async function createShopUser(shopId, userDoc) {
+  if (!db || !auth || !auth.currentUser || !shopId) throw new Error('Sign in required.');
+  const emailLower = (auth.currentUser.email || '').trim().toLowerCase();
+  const uname = String(userDoc.username || '').trim().toLowerCase();
+  const ref = doc(db, 'shops', shopId, 'users', uname);
+  const nowTs = serverTimestamp();
+  try {
+    await setDoc(ref, {
+      fid: uname,
+      username: uname,
+      displayName: String(userDoc.displayName || '').trim().slice(0, 80),
+      role: userDoc.role,
+      active: userDoc.active !== false,
+      salt: userDoc.salt,
+      passHash: userDoc.passHash,
+      iterations: userDoc.iterations,
+      mustChangePassword: !!userDoc.mustChangePassword,
+      createdAt: nowTs,
+      updatedAt: nowTs,
+      updatedBy: emailLower
+    });
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.CREATE, `shops/${shopId}/users/${uname}`);
+  }
+}
+
+async function updateShopUser(shopId, username, patch) {
+  if (!db || !auth || !auth.currentUser || !shopId) throw new Error('Sign in required.');
+  const emailLower = (auth.currentUser.email || '').trim().toLowerCase();
+  const uname = String(username || '').trim().toLowerCase();
+  const ref = doc(db, 'shops', shopId, 'users', uname);
+  try {
+    await updateDoc(ref, {
+      ...patch,
+      updatedAt: serverTimestamp(),
+      updatedBy: emailLower
+    });
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.UPDATE, `shops/${shopId}/users/${uname}`);
+  }
+}
+
+async function deleteShopUser(shopId, username) {
+  if (!db || !auth || !auth.currentUser || !shopId) throw new Error('Sign in required.');
+  const uname = String(username || '').trim().toLowerCase();
+  const ref = doc(db, 'shops', shopId, 'users', uname);
+  try {
+    await deleteDoc(ref);
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.DELETE, `shops/${shopId}/users/${uname}`);
+  }
+}
+
 window.SMBSCloud = {
   OperationType,
   init,
@@ -334,6 +404,10 @@ window.SMBSCloud = {
   createShop,
   updateInvitedEmails,
   subscribeShop,
+  subscribeUsers,
+  createShopUser,
+  updateShopUser,
+  deleteShopUser,
   commitOperations,
   wipeSubcollections,
   handleFirestoreError,

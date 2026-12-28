@@ -17,6 +17,7 @@ rules_version = '2';
 //   Subcollection /shops/{shopId}/bills/{docId}     -> fid==docId, no (immutable), date, time (immutable), code, name, addr, city, pin, phone, rate, hm, pcs, pure, kp, hmG, hmRs, prev, recv, cash, bal, amt, prof, kat (<=4 validated), items (<=100), hk (fixed map or null), updatedAt, updatedBy
 //   Subcollection /shops/{shopId}/activity/{docId}  -> fid==docId, kind ('rec'|'log'|'audit', immutable), date, actor (==callerEmail() when audit), label, amount (==0 when audit), detail, seq, updatedAt, updatedBy
 //   Subcollection /shops/{shopId}/history/{docId}   -> fid==docId==date (YYYY-MM-DD), pendY, pendT, groups (<=500), updatedAt, updatedBy
+//   Subcollection /shops/{shopId}/users/{docId}     -> fid==docId==username (lowercase a-z0-9._- 3..32), displayName, role ('owner'|'admin'|'staff'), active (bool), salt (32 hex), passHash (64 hex PBKDF2-SHA256), iterations (100000..500000), mustChangePassword (bool), createdAt (immutable), updatedAt, updatedBy
 //
 // Access Matrix:
 //   /shops/{shopId}:
@@ -32,6 +33,11 @@ rules_version = '2';
 //     create:    shop member (for kind=='audit': actor==callerEmail() and amount==0)
 //     update:    shop member, only when kind!='audit', kind immutable
 //     delete:    owner only for kind=='audit'; shop member for kind!='audit'
+//   /shops/{shopId}/users/{docId}:
+//     get, list: shop member (required for in-shop User ID + Password login on authorized PCs)
+//     create:    owner (any role) OR shop member (role == 'staff' only); createdAt == request.time
+//     update:    owner (any role) OR shop member (only existing & resulting role == 'staff'); fid/username/createdAt immutable
+//     delete:    owner (any role) OR shop member (existing role == 'staff' only)
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -379,6 +385,47 @@ service cloud.firestore {
         && isValidMeta(data);
     }
 
+    function isValidUsername(u) {
+      return u is string
+        && u.size() >= 3
+        && u.size() <= 32
+        && u == u.lower()
+        && u.matches("^[a-z0-9._-]+$");
+    }
+
+    function isHex32(v) {
+      return v is string && v.size() == 32 && v.matches("^[0-9a-f]{32}$");
+    }
+
+    function isHex64(v) {
+      return v is string && v.size() == 64 && v.matches("^[0-9a-f]{64}$");
+    }
+
+    function isValidUserAccount(data) {
+      return hasRequiredFields(data, [
+          'fid', 'username', 'displayName', 'role', 'active',
+          'salt', 'passHash', 'iterations', 'mustChangePassword',
+          'createdAt', 'updatedAt', 'updatedBy'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'fid', 'username', 'displayName', 'role', 'active',
+          'salt', 'passHash', 'iterations', 'mustChangePassword',
+          'createdAt', 'updatedAt', 'updatedBy'
+        ])
+        && isValidUsername(data.fid)
+        && isValidUsername(data.username)
+        && data.fid == data.username
+        && isNonEmptyStr(data.displayName, 80)
+        && data.role in ['owner', 'admin', 'staff']
+        && data.active is bool
+        && isHex32(data.salt)
+        && isHex64(data.passHash)
+        && isFiniteInt(data.iterations, 100000, 500000)
+        && data.mustChangePassword is bool
+        && data.createdAt is timestamp
+        && isValidMeta(data);
+    }
+
     match /shops/{shopId} {
       allow get: if isShopMemberDocGet(resource.data);
       allow list: if isAuthenticated() && (
@@ -463,6 +510,30 @@ service cloud.firestore {
           && isValidHistory(request.resource.data)
           && request.resource.data.fid == docId
           && request.resource.data.date == docId;
+      }
+
+      match /users/{docId} {
+        allow get, list: if isShopMember(shopId);
+        allow create: if isValidUserAccount(request.resource.data)
+          && request.resource.data.fid == docId
+          && request.resource.data.createdAt == request.time
+          && (
+            isShopOwner(shopId)
+            || (isShopMember(shopId) && request.resource.data.role == 'staff')
+          );
+        allow update: if isValidUserAccount(request.resource.data)
+          && request.resource.data.fid == docId
+          && areImmutableFieldsUnchanged(['fid', 'username', 'createdAt'])
+          && (
+            isShopOwner(shopId)
+            || (
+              isShopMember(shopId)
+              && resource.data.role == 'staff'
+              && request.resource.data.role == 'staff'
+            )
+          );
+        allow delete: if isShopOwner(shopId)
+          || (isShopMember(shopId) && resource.data.role == 'staff');
       }
     }
 

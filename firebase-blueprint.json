@@ -166,6 +166,26 @@
         "updatedBy": { "type": "string", "maxLength": 320 }
       },
       "required": ["fid", "date", "pendY", "pendT", "groups", "updatedAt", "updatedBy"]
+    },
+    "UserAccount": {
+      "title": "In-Shop User Account",
+      "description": "Username and salted PBKDF2-SHA256 password hash for Owner, Admin, or Staff login inside an authorized shop workspace.",
+      "type": "object",
+      "properties": {
+        "fid": { "type": "string", "maxLength": 32 },
+        "username": { "type": "string", "maxLength": 32 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["owner", "admin", "staff"] },
+        "active": { "type": "boolean" },
+        "salt": { "type": "string", "description": "16-byte random salt encoded as 32 lowercase hex chars", "maxLength": 32 },
+        "passHash": { "type": "string", "description": "32-byte PBKDF2-SHA256 derived hash encoded as 64 lowercase hex chars", "maxLength": 64 },
+        "iterations": { "type": "integer", "description": "PBKDF2 iteration count (100000-500000)" },
+        "mustChangePassword": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Firestore server timestamp of creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Firestore server timestamp of last update" },
+        "updatedBy": { "type": "string", "maxLength": 320 }
+      },
+      "required": ["fid", "username", "displayName", "role", "active", "salt", "passHash", "iterations", "mustChangePassword", "createdAt", "updatedAt", "updatedBy"]
     }
   },
   "firestore": {
@@ -175,6 +195,7 @@
     "/shops/{shopId}/stock/{docId}": { "schema": "StockItem", "description": "Stock SKUs and barcode tags" },
     "/shops/{shopId}/bills/{docId}": { "schema": "Bill", "description": "Wholesale invoices and line items" },
     "/shops/{shopId}/activity/{docId}": { "schema": "Activity", "description": "Receipts, manual pending entries, and audit trail" },
-    "/shops/{shopId}/history/{docId}": { "schema": "DayHistory", "description": "Closed-day stock snapshots" }
+    "/shops/{shopId}/history/{docId}": { "schema": "DayHistory", "description": "Closed-day stock snapshots" },
+    "/shops/{shopId}/users/{docId}": { "schema": "UserAccount", "description": "In-shop Owner, Admin, and Staff User ID accounts (salted PBKDF2 hashes only)" }
   }
 }
