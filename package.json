@@ -1,0 +1,16 @@
+{
+  "name": "sri-mbs-chains-ledger",
+  "version": "2.0.0",
+  "private": true,
+  "description": "SRI MBS CHAINS — Real-time multi-device gold wholesale ledger",
+  "scripts": {
+    "start": "node server.js",
+    "build": "bun build src/firebase-client.js --outfile=public/firebase-bundle.js --target=browser --format=iife --minify"
+  },
+  "dependencies": {
+    "firebase": "13.5.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,473 @@
+rules_version = '2';
+
+// Assumed Data Model:
+//   Collection /shops/{shopId} (ID: auto-generated)
+//     -> ownerId (string<=128, immutable), ownerEmail (lowercase verified email, immutable),
+//        invitedEmails (list<=20 unique lowercase valid emails, owner-mutable only, excludes ownerEmail),
+//        name (string 1..80), addr (string<=200), phone (string<=20),
+//        rate (number 0..10000000), hm (number 0..1000000), lwm (number 20..104), lhm (number 8..60),
+//        asOf (YYYY-MM-DD), hand (number), billN (int>=0), tagN (int>=0),
+//        rates (map<=366), days (list<=366), months (list<=120), daily (list<=366), orders (list<=100),
+//        lastRet (fixed map or null), lastBackupAt (ISO string or ''),
+//        createdAt (timestamp == request.time on create, immutable),
+//        updatedAt (timestamp == request.time), updatedBy (callerEmail())
+//   Subcollection /shops/{shopId}/customers/{docId} -> fid==docId, code, name, addr, city, pin, phone, bal, yb, updatedAt, updatedBy
+//   Subcollection /shops/{shopId}/pending/{docId}   -> fid==docId, code, name, rem, yb, bal, updatedAt, updatedBy
+//   Subcollection /shops/{shopId}/stock/{docId}     -> fid==docId, code, desc, den, fq, h, j, aq, aw, sq, sw, xq, xw, pq, st, dealer, tg, prof, created, pt, dpure, updatedAt, updatedBy
+//   Subcollection /shops/{shopId}/bills/{docId}     -> fid==docId, no (immutable), date, time (immutable), code, name, addr, city, pin, phone, rate, hm, pcs, pure, kp, hmG, hmRs, prev, recv, cash, bal, amt, prof, kat (<=4 validated), items (<=100), hk (fixed map or null), updatedAt, updatedBy
+//   Subcollection /shops/{shopId}/activity/{docId}  -> fid==docId, kind ('rec'|'log'|'audit', immutable), date, actor (==callerEmail() when audit), label, amount (==0 when audit), detail, seq, updatedAt, updatedBy
+//   Subcollection /shops/{shopId}/history/{docId}   -> fid==docId==date (YYYY-MM-DD), pendY, pendT, groups (<=500), updatedAt, updatedBy
+//
+// Access Matrix:
+//   /shops/{shopId}:
+//     get:    owner (ownerId == auth.uid) OR verified email in invitedEmails (safe .get)
+//     list:   owner (resource.data.ownerId == auth.uid) OR verified email in resource.data.invitedEmails (direct access for query proving)
+//     create: authenticated verified user with ownerId==uid, ownerEmail==callerEmail(), invitedEmails==[], createdAt==updatedAt==request.time
+//     update: owner (may edit invitedEmails & reset counters) OR invited verified member (invitedEmails immutable, billN/tagN monotonic)
+//     delete: owner only
+//   /shops/{shopId}/{customers|pending|stock|bills|history}/{docId}:
+//     get, list, create, update, delete: shop owner OR verified email in parent shop's invitedEmails (strict schema + server timestamp + attribution)
+//   /shops/{shopId}/activity/{docId}:
+//     get, list: shop member
+//     create:    shop member (for kind=='audit': actor==callerEmail() and amount==0)
+//     update:    shop member, only when kind!='audit', kind immutable
+//     delete:    owner only for kind=='audit'; shop member for kind!='audit'
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function hasVerifiedEmail() {
+      return isAuthenticated()
+        && ('email' in request.auth.token)
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function callerEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isStr(v, maxLen) {
+      return v is string && v.size() <= maxLen;
+    }
+
+    function isNonEmptyStr(v, maxLen) {
+      return v is string && v.size() >= 1 && v.size() <= maxLen && v.matches(".*[^ \\t\\n\\r].*");
+    }
+
+    function isFid(v, maxLen) {
+      return v is string && v.size() >= 1 && v.size() <= maxLen && v.matches("^[a-zA-Z0-9_-]+$");
+    }
+
+    function isDateStr(v) {
+      return v is string && v.size() == 10 && v.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+    }
+
+    function isDateOrEmpty(v) {
+      return v == '' || isDateStr(v);
+    }
+
+    function isTimeOrEmpty(v) {
+      return v == '' || (v is string && v.size() <= 8 && v.matches("^[0-9]{2}:[0-9]{2}(:[0-9]{2})?$"));
+    }
+
+    function isIsoOrEmpty(v) {
+      return v == '' || (v is string && v.size() <= 40 && v.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.Z+-]+$"));
+    }
+
+    function isPhoneOrEmpty(v) {
+      return v == '' || (v is string && v.size() <= 20 && v.matches("^[0-9+\\- ]+$"));
+    }
+
+    function isFiniteNum(v, lo, hi) {
+      return v is number && v >= lo && v <= hi;
+    }
+
+    function isFiniteInt(v, lo, hi) {
+      return v is int && v >= lo && v <= hi;
+    }
+
+    function isIntOrNull(v, lo, hi) {
+      return v == null || isFiniteInt(v, lo, hi);
+    }
+
+    function isNumOrNull(v, lo, hi) {
+      return v == null || isFiniteNum(v, lo, hi);
+    }
+
+    function isValidLowerEmail(email) {
+      return email is string
+        && email.size() >= 5
+        && email.size() <= 320
+        && email == email.lower()
+        && email.matches("^[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}$");
+    }
+
+    function isValidInvitedItem(arr, i) {
+      return arr.size() <= i || isValidLowerEmail(arr[i]);
+    }
+
+    function isValidInvitedEmails(arr, ownerEmail) {
+      return arr is list
+        && arr.size() <= 20
+        && arr.size() == arr.toSet().size()
+        && !(ownerEmail in arr)
+        && isValidInvitedItem(arr, 0) && isValidInvitedItem(arr, 1)
+        && isValidInvitedItem(arr, 2) && isValidInvitedItem(arr, 3)
+        && isValidInvitedItem(arr, 4) && isValidInvitedItem(arr, 5)
+        && isValidInvitedItem(arr, 6) && isValidInvitedItem(arr, 7)
+        && isValidInvitedItem(arr, 8) && isValidInvitedItem(arr, 9)
+        && isValidInvitedItem(arr, 10) && isValidInvitedItem(arr, 11)
+        && isValidInvitedItem(arr, 12) && isValidInvitedItem(arr, 13)
+        && isValidInvitedItem(arr, 14) && isValidInvitedItem(arr, 15)
+        && isValidInvitedItem(arr, 16) && isValidInvitedItem(arr, 17)
+        && isValidInvitedItem(arr, 18) && isValidInvitedItem(arr, 19);
+    }
+
+    function isValidMeta(data) {
+      return hasVerifiedEmail()
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time
+        && data.updatedBy == callerEmail();
+    }
+
+    function isValidLastRet(v) {
+      return v == null || (
+        v is map
+        && hasRequiredFields(v, ['date', 'name', 'gms', 'touch', 'pure', 'bal'])
+        && hasOnlyAllowedFields(v, ['date', 'name', 'gms', 'touch', 'pure', 'bal'])
+        && isDateOrEmpty(v.date)
+        && isStr(v.name, 120)
+        && isFiniteNum(v.gms, 0, 1000000)
+        && isFiniteNum(v.touch, 0, 100)
+        && isFiniteNum(v.pure, 0, 1000000)
+        && isFiniteNum(v.bal, -10000000, 10000000)
+      );
+    }
+
+    function isValidHk(v) {
+      return v == null || (
+        v is map
+        && hasRequiredFields(v, ['kind', 'name', 'code'])
+        && hasOnlyAllowedFields(v, ['kind', 'name', 'code'])
+        && v.kind in ['c', 'p']
+        && isStr(v.name, 120)
+        && isStr(v.code, 32)
+      );
+    }
+
+    function isValidKatEntry(arr, i) {
+      return arr.size() <= i || (
+        arr[i] is map
+        && hasRequiredFields(arr[i], ['l', 'g', 'p', 'pu'])
+        && hasOnlyAllowedFields(arr[i], ['l', 'g', 'p', 'pu'])
+        && isStr(arr[i].l, 40)
+        && isFiniteNum(arr[i].g, 0, 1000000)
+        && isFiniteNum(arr[i].p, 0, 100)
+        && isFiniteNum(arr[i].pu, 0, 1000000)
+      );
+    }
+
+    function isValidKat(arr) {
+      return arr is list
+        && arr.size() <= 4
+        && isValidKatEntry(arr, 0)
+        && isValidKatEntry(arr, 1)
+        && isValidKatEntry(arr, 2)
+        && isValidKatEntry(arr, 3);
+    }
+
+    function shopData(shopId) {
+      return get(/databases/$(database)/documents/shops/$(shopId)).data;
+    }
+
+    function shopExists(shopId) {
+      return exists(/databases/$(database)/documents/shops/$(shopId));
+    }
+
+    function isShopOwnerDoc(data) {
+      return isAuthenticated() && data.get('ownerId', '') == request.auth.uid;
+    }
+
+    function isShopOwner(shopId) {
+      return isAuthenticated() && shopExists(shopId) && isShopOwnerDoc(shopData(shopId));
+    }
+
+    function isShopMemberDocGet(data) {
+      return isAuthenticated() && (
+        data.get('ownerId', '') == request.auth.uid
+        || (hasVerifiedEmail() && callerEmail() in data.get('invitedEmails', []))
+      );
+    }
+
+    function isShopMember(shopId) {
+      return isAuthenticated() && shopExists(shopId) && isShopMemberDocGet(shopData(shopId));
+    }
+
+    function isValidShop(data) {
+      return hasRequiredFields(data, [
+          'ownerId', 'ownerEmail', 'invitedEmails', 'name', 'addr', 'phone',
+          'rate', 'hm', 'lwm', 'lhm', 'asOf', 'hand', 'billN', 'tagN',
+          'rates', 'days', 'months', 'daily', 'orders', 'lastRet',
+          'lastBackupAt', 'createdAt', 'updatedAt', 'updatedBy'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'ownerId', 'ownerEmail', 'invitedEmails', 'name', 'addr', 'phone',
+          'rate', 'hm', 'lwm', 'lhm', 'asOf', 'hand', 'billN', 'tagN',
+          'rates', 'days', 'months', 'daily', 'orders', 'lastRet',
+          'lastBackupAt', 'createdAt', 'updatedAt', 'updatedBy'
+        ])
+        && isNonEmptyStr(data.ownerId, 128)
+        && isValidLowerEmail(data.ownerEmail)
+        && isValidInvitedEmails(data.invitedEmails, data.ownerEmail)
+        && isNonEmptyStr(data.name, 80)
+        && isStr(data.addr, 200)
+        && isPhoneOrEmpty(data.phone)
+        && isFiniteNum(data.rate, 0, 10000000)
+        && isFiniteNum(data.hm, 0, 1000000)
+        && isFiniteNum(data.lwm, 20, 104)
+        && isFiniteNum(data.lhm, 8, 60)
+        && isDateStr(data.asOf)
+        && isFiniteNum(data.hand, -1000000, 1000000)
+        && isFiniteInt(data.billN, 0, 10000000)
+        && isFiniteInt(data.tagN, 0, 10000000)
+        && data.rates is map && data.rates.size() <= 366
+        && data.days is list && data.days.size() <= 366
+        && data.months is list && data.months.size() <= 120
+        && data.daily is list && data.daily.size() <= 366
+        && data.orders is list && data.orders.size() <= 100
+        && isValidLastRet(data.lastRet)
+        && isIsoOrEmpty(data.lastBackupAt)
+        && data.createdAt is timestamp
+        && isValidMeta(data);
+    }
+
+    function isValidCustomer(data) {
+      return hasRequiredFields(data, ['fid', 'code', 'name', 'addr', 'city', 'pin', 'phone', 'bal', 'yb', 'updatedAt', 'updatedBy'])
+        && hasOnlyAllowedFields(data, ['fid', 'code', 'name', 'addr', 'city', 'pin', 'phone', 'bal', 'yb', 'updatedAt', 'updatedBy'])
+        && isFid(data.fid, 64)
+        && isStr(data.code, 32)
+        && isNonEmptyStr(data.name, 120)
+        && isStr(data.addr, 200)
+        && isStr(data.city, 80)
+        && isStr(data.pin, 16)
+        && isPhoneOrEmpty(data.phone)
+        && isFiniteNum(data.bal, -10000000, 10000000)
+        && isFiniteNum(data.yb, -10000000, 10000000)
+        && isValidMeta(data);
+    }
+
+    function isValidPending(data) {
+      return hasRequiredFields(data, ['fid', 'code', 'name', 'rem', 'yb', 'bal', 'updatedAt', 'updatedBy'])
+        && hasOnlyAllowedFields(data, ['fid', 'code', 'name', 'rem', 'yb', 'bal', 'updatedAt', 'updatedBy'])
+        && isFid(data.fid, 64)
+        && isStr(data.code, 32)
+        && isNonEmptyStr(data.name, 120)
+        && isStr(data.rem, 240)
+        && isFiniteNum(data.yb, -10000000, 10000000)
+        && isFiniteNum(data.bal, -10000000, 10000000)
+        && isValidMeta(data);
+    }
+
+    function isValidStock(data) {
+      return hasRequiredFields(data, [
+          'fid', 'code', 'desc', 'den', 'fq', 'h', 'j', 'aq', 'aw', 'sq', 'sw',
+          'xq', 'xw', 'pq', 'st', 'dealer', 'tg', 'prof', 'created', 'pt', 'dpure',
+          'updatedAt', 'updatedBy'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'fid', 'code', 'desc', 'den', 'fq', 'h', 'j', 'aq', 'aw', 'sq', 'sw',
+          'xq', 'xw', 'pq', 'st', 'dealer', 'tg', 'prof', 'created', 'pt', 'dpure',
+          'updatedAt', 'updatedBy'
+        ])
+        && isFid(data.fid, 64)
+        && isNonEmptyStr(data.code, 40)
+        && isNonEmptyStr(data.desc, 120)
+        && isStr(data.den, 40)
+        && isFiniteInt(data.fq, 0, 10000000) && isFiniteNum(data.h, 0, 10000000) && isFiniteNum(data.j, 0, 1)
+        && isFiniteInt(data.aq, 0, 10000000) && isFiniteNum(data.aw, 0, 10000000)
+        && isFiniteInt(data.sq, 0, 10000000) && isFiniteNum(data.sw, 0, 10000000)
+        && isFiniteInt(data.xq, 0, 10000000) && isFiniteNum(data.xw, 0, 10000000)
+        && isIntOrNull(data.pq, 0, 10000000)
+        && isNumOrNull(data.st, 0, 100)
+        && isNumOrNull(data.pt, 0, 100)
+        && isStr(data.dealer, 120)
+        && data.tg in [0, 1]
+        && isFiniteNum(data.prof, -10000000, 10000000)
+        && isFiniteNum(data.dpure, 0, 10000000)
+        && isDateOrEmpty(data.created)
+        && isValidMeta(data);
+    }
+
+    function isValidBill(data) {
+      return hasRequiredFields(data, [
+          'fid', 'no', 'date', 'time', 'code', 'name', 'addr', 'city', 'pin', 'phone',
+          'rate', 'hm', 'pcs', 'pure', 'kp', 'hmG', 'hmRs', 'prev', 'recv', 'cash',
+          'bal', 'amt', 'prof', 'kat', 'items', 'hk', 'updatedAt', 'updatedBy'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'fid', 'no', 'date', 'time', 'code', 'name', 'addr', 'city', 'pin', 'phone',
+          'rate', 'hm', 'pcs', 'pure', 'kp', 'hmG', 'hmRs', 'prev', 'recv', 'cash',
+          'bal', 'amt', 'prof', 'kat', 'items', 'hk', 'updatedAt', 'updatedBy'
+        ])
+        && isFid(data.fid, 64)
+        && isFiniteInt(data.no, 1, 10000000)
+        && isDateStr(data.date)
+        && isTimeOrEmpty(data.time)
+        && isStr(data.code, 32)
+        && isNonEmptyStr(data.name, 120)
+        && isStr(data.addr, 200)
+        && isStr(data.city, 80)
+        && isStr(data.pin, 16)
+        && isPhoneOrEmpty(data.phone)
+        && isFiniteNum(data.rate, 0, 10000000)
+        && isFiniteNum(data.hm, 0, 1000000)
+        && isFiniteInt(data.pcs, 0, 1000000)
+        && isFiniteNum(data.pure, 0, 100000000)
+        && isFiniteNum(data.kp, 0, 100000000)
+        && isFiniteNum(data.hmG, 0, 100000000)
+        && isFiniteNum(data.hmRs, 0, 100000000)
+        && isFiniteNum(data.prev, -1000000000, 1000000000)
+        && isFiniteNum(data.recv, -1000000000, 1000000000)
+        && isFiniteNum(data.cash, -1000000000, 1000000000)
+        && isFiniteNum(data.bal, -1000000000, 1000000000)
+        && isFiniteNum(data.amt, -1000000000, 1000000000)
+        && isFiniteNum(data.prof, -1000000000, 1000000000)
+        && isValidKat(data.kat)
+        && data.items is list && data.items.size() <= 100
+        && isValidHk(data.hk)
+        && isValidMeta(data);
+    }
+
+    function isValidActivity(data) {
+      return hasRequiredFields(data, ['fid', 'kind', 'date', 'actor', 'label', 'amount', 'detail', 'seq', 'updatedAt', 'updatedBy'])
+        && hasOnlyAllowedFields(data, ['fid', 'kind', 'date', 'actor', 'label', 'amount', 'detail', 'seq', 'updatedAt', 'updatedBy'])
+        && isFid(data.fid, 64)
+        && data.kind in ['rec', 'log', 'audit']
+        && isStr(data.date, 32)
+        && isStr(data.actor, 120)
+        && isStr(data.label, 240)
+        && isFiniteNum(data.amount, -1000000000, 1000000000)
+        && isStr(data.detail, 320)
+        && isFiniteNum(data.seq, 0, 10000000000000000)
+        && isValidMeta(data);
+    }
+
+    function isValidHistory(data) {
+      return hasRequiredFields(data, ['fid', 'date', 'pendY', 'pendT', 'groups', 'updatedAt', 'updatedBy'])
+        && hasOnlyAllowedFields(data, ['fid', 'date', 'pendY', 'pendT', 'groups', 'updatedAt', 'updatedBy'])
+        && isDateStr(data.fid)
+        && isDateStr(data.date)
+        && isFiniteNum(data.pendY, -10000000, 10000000)
+        && isFiniteNum(data.pendT, -10000000, 10000000)
+        && data.groups is list && data.groups.size() <= 500
+        && isValidMeta(data);
+    }
+
+    match /shops/{shopId} {
+      allow get: if isShopMemberDocGet(resource.data);
+      allow list: if isAuthenticated() && (
+        resource.data.ownerId == request.auth.uid
+        || (hasVerifiedEmail() && callerEmail() in resource.data.invitedEmails)
+      );
+      allow create: if isValidShop(request.resource.data)
+        && hasVerifiedEmail()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerEmail == callerEmail()
+        && request.resource.data.invitedEmails.size() == 0
+        && request.resource.data.createdAt == request.time;
+      allow update: if isShopMemberDocGet(resource.data)
+        && isValidShop(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'ownerEmail', 'createdAt'])
+        && (
+          isShopOwnerDoc(resource.data)
+          || (
+            areImmutableFieldsUnchanged(['invitedEmails'])
+            && request.resource.data.billN >= resource.data.billN
+            && request.resource.data.tagN >= resource.data.tagN
+          )
+        );
+      allow delete: if isShopOwnerDoc(resource.data);
+
+      match /customers/{docId} {
+        allow get, list, delete: if isShopMember(shopId);
+        allow create, update: if isShopMember(shopId)
+          && isValidCustomer(request.resource.data)
+          && request.resource.data.fid == docId;
+      }
+
+      match /pending/{docId} {
+        allow get, list, delete: if isShopMember(shopId);
+        allow create, update: if isShopMember(shopId)
+          && isValidPending(request.resource.data)
+          && request.resource.data.fid == docId;
+      }
+
+      match /stock/{docId} {
+        allow get, list, delete: if isShopMember(shopId);
+        allow create, update: if isShopMember(shopId)
+          && isValidStock(request.resource.data)
+          && request.resource.data.fid == docId;
+      }
+
+      match /bills/{docId} {
+        allow get, list, delete: if isShopMember(shopId);
+        allow create: if isShopMember(shopId)
+          && isValidBill(request.resource.data)
+          && request.resource.data.fid == docId;
+        allow update: if isShopMember(shopId)
+          && isValidBill(request.resource.data)
+          && request.resource.data.fid == docId
+          && areImmutableFieldsUnchanged(['no', 'time']);
+      }
+
+      match /activity/{docId} {
+        allow get, list: if isShopMember(shopId);
+        allow create: if isShopMember(shopId)
+          && isValidActivity(request.resource.data)
+          && request.resource.data.fid == docId
+          && (
+            request.resource.data.kind != 'audit'
+            || (hasVerifiedEmail() && request.resource.data.actor == callerEmail() && request.resource.data.amount == 0)
+          );
+        allow update: if isShopMember(shopId)
+          && resource.data.kind != 'audit'
+          && request.resource.data.kind == resource.data.kind
+          && isValidActivity(request.resource.data)
+          && request.resource.data.fid == docId;
+        allow delete: if (
+          (resource.data.kind == 'audit' && isShopOwner(shopId))
+          || (resource.data.kind != 'audit' && isShopMember(shopId))
+        );
+      }
+
+      match /history/{docId} {
+        allow get, list, delete: if isShopMember(shopId);
+        allow create, update: if isShopMember(shopId)
+          && isDateStr(docId)
+          && isValidHistory(request.resource.data)
+          && request.resource.data.fid == docId
+          && request.resource.data.date == docId;
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,180 @@
+{
+  "entities": {
+    "Shop": {
+      "title": "Shop Workspace",
+      "description": "Shared gold wholesale ledger workspace with owner, invited Google email IDs, settings, and counters.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Firebase Auth UID of the shop owner", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "description": "Lowercase verified Google email of the shop owner", "maxLength": 320 },
+        "invitedEmails": { "type": "array", "description": "Lowercase unique authorized Google email IDs allowed to access and update this shop", "maxItems": 20 },
+        "name": { "type": "string", "description": "Business display name", "maxLength": 80 },
+        "addr": { "type": "string", "description": "Business address", "maxLength": 200 },
+        "phone": { "type": "string", "description": "Business phone", "maxLength": 20 },
+        "rate": { "type": "number", "description": "Current gold rate per gram in INR (0-10000000)" },
+        "hm": { "type": "number", "description": "Making charge per piece in INR (0-1000000)" },
+        "lwm": { "type": "number", "description": "Barcode label width in mm (20-104)" },
+        "lhm": { "type": "number", "description": "Barcode label height in mm (8-60)" },
+        "asOf": { "type": "string", "description": "Current open stock date YYYY-MM-DD", "maxLength": 16 },
+        "hand": { "type": "number", "description": "Hand pure gold balance in grams" },
+        "billN": { "type": "integer", "description": "Latest bill sequence number" },
+        "tagN": { "type": "integer", "description": "Latest tag sequence number" },
+        "rates": { "type": "object", "description": "Date to gold rate map (max 366 entries)" },
+        "days": { "type": "array", "description": "Closed day pure summaries", "maxItems": 366 },
+        "months": { "type": "array", "description": "Monthly profit trend entries", "maxItems": 120 },
+        "daily": { "type": "array", "description": "Daily profit trend entries", "maxItems": 366 },
+        "orders": { "type": "array", "description": "Opening order notes", "maxItems": 100 },
+        "lastRet": { "type": ["object", "null"], "description": "Latest metal return receipt summary (date, name, gms, touch, pure, bal) or null" },
+        "lastBackupAt": { "type": "string", "description": "ISO timestamp of last exported backup or empty", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Firestore server timestamp of creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Firestore server timestamp of last update" },
+        "updatedBy": { "type": "string", "description": "Lowercase verified email of last editor", "maxLength": 320 }
+      },
+      "required": ["ownerId", "ownerEmail", "invitedEmails", "name", "addr", "phone", "rate", "hm", "lwm", "lhm", "asOf", "hand", "billN", "tagN", "rates", "days", "months", "daily", "orders", "lastRet", "lastBackupAt", "createdAt", "updatedAt", "updatedBy"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Wholesale customer account and pending pure balance.",
+      "type": "object",
+      "properties": {
+        "fid": { "type": "string", "maxLength": 64 },
+        "code": { "type": "string", "maxLength": 32 },
+        "name": { "type": "string", "maxLength": 120 },
+        "addr": { "type": "string", "maxLength": 200 },
+        "city": { "type": "string", "maxLength": 80 },
+        "pin": { "type": "string", "maxLength": 16 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "bal": { "type": "number" },
+        "yb": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Firestore server timestamp" },
+        "updatedBy": { "type": "string", "maxLength": 320 }
+      },
+      "required": ["fid", "code", "name", "addr", "city", "pin", "phone", "bal", "yb", "updatedAt", "updatedBy"]
+    },
+    "Pending": {
+      "title": "Pending Holder",
+      "description": "Dealer or non-customer metal pending balance holder.",
+      "type": "object",
+      "properties": {
+        "fid": { "type": "string", "maxLength": 64 },
+        "code": { "type": "string", "maxLength": 32 },
+        "name": { "type": "string", "maxLength": 120 },
+        "rem": { "type": "string", "maxLength": 240 },
+        "yb": { "type": "number" },
+        "bal": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Firestore server timestamp" },
+        "updatedBy": { "type": "string", "maxLength": 320 }
+      },
+      "required": ["fid", "code", "name", "rem", "yb", "bal", "updatedAt", "updatedBy"]
+    },
+    "StockItem": {
+      "title": "Stock / Barcode Tag",
+      "description": "Inventory SKU or individually tagged gold chain piece.",
+      "type": "object",
+      "properties": {
+        "fid": { "type": "string", "maxLength": 64 },
+        "code": { "type": "string", "maxLength": 40 },
+        "desc": { "type": "string", "maxLength": 120 },
+        "den": { "type": "string", "maxLength": 40 },
+        "fq": { "type": "integer" },
+        "h": { "type": "number" },
+        "j": { "type": "number" },
+        "aq": { "type": "integer" },
+        "aw": { "type": "number" },
+        "sq": { "type": "integer" },
+        "sw": { "type": "number" },
+        "xq": { "type": "integer" },
+        "xw": { "type": "number" },
+        "pq": { "type": ["integer", "null"] },
+        "st": { "type": ["number", "null"] },
+        "dealer": { "type": "string", "maxLength": 120 },
+        "tg": { "type": "integer" },
+        "prof": { "type": "number" },
+        "created": { "type": "string", "maxLength": 16 },
+        "pt": { "type": ["number", "null"] },
+        "dpure": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Firestore server timestamp" },
+        "updatedBy": { "type": "string", "maxLength": 320 }
+      },
+      "required": ["fid", "code", "desc", "den", "fq", "h", "j", "aq", "aw", "sq", "sw", "xq", "xw", "pq", "st", "dealer", "tg", "prof", "created", "pt", "dpure", "updatedAt", "updatedBy"]
+    },
+    "Bill": {
+      "title": "Invoice / Bill",
+      "description": "Saved pure gold wholesale bill and line items.",
+      "type": "object",
+      "properties": {
+        "fid": { "type": "string", "maxLength": 64 },
+        "no": { "type": "integer" },
+        "date": { "type": "string", "maxLength": 16 },
+        "time": { "type": "string", "maxLength": 16 },
+        "code": { "type": "string", "maxLength": 32 },
+        "name": { "type": "string", "maxLength": 120 },
+        "addr": { "type": "string", "maxLength": 200 },
+        "city": { "type": "string", "maxLength": 80 },
+        "pin": { "type": "string", "maxLength": 16 },
+        "phone": { "type": "string", "maxLength": 20 },
+        "rate": { "type": "number" },
+        "hm": { "type": "number" },
+        "pcs": { "type": "integer" },
+        "pure": { "type": "number" },
+        "kp": { "type": "number" },
+        "hmG": { "type": "number" },
+        "hmRs": { "type": "number" },
+        "prev": { "type": "number" },
+        "recv": { "type": "number" },
+        "cash": { "type": "number" },
+        "bal": { "type": "number" },
+        "amt": { "type": "number" },
+        "prof": { "type": "number" },
+        "kat": { "type": "array", "maxItems": 4 },
+        "items": { "type": "array", "maxItems": 100 },
+        "hk": { "type": ["object", "null"] },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Firestore server timestamp" },
+        "updatedBy": { "type": "string", "maxLength": 320 }
+      },
+      "required": ["fid", "no", "date", "time", "code", "name", "addr", "city", "pin", "phone", "rate", "hm", "pcs", "pure", "kp", "hmG", "hmRs", "prev", "recv", "cash", "bal", "amt", "prof", "kat", "items", "hk", "updatedAt", "updatedBy"]
+    },
+    "Activity": {
+      "title": "Activity Record",
+      "description": "Metal/cash receipt, manual pending log, or immutable audit log entry.",
+      "type": "object",
+      "properties": {
+        "fid": { "type": "string", "maxLength": 64 },
+        "kind": { "type": "string", "enum": ["rec", "log", "audit"] },
+        "date": { "type": "string", "maxLength": 32 },
+        "actor": { "type": "string", "maxLength": 120 },
+        "label": { "type": "string", "maxLength": 240 },
+        "amount": { "type": "number" },
+        "detail": { "type": "string", "maxLength": 320 },
+        "seq": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Firestore server timestamp" },
+        "updatedBy": { "type": "string", "maxLength": 320 }
+      },
+      "required": ["fid", "kind", "date", "actor", "label", "amount", "detail", "seq", "updatedAt", "updatedBy"]
+    },
+    "DayHistory": {
+      "title": "Closed Day Snapshot",
+      "description": "Grouped opening and closing stock snapshot saved on Close Day.",
+      "type": "object",
+      "properties": {
+        "fid": { "type": "string", "maxLength": 16 },
+        "date": { "type": "string", "maxLength": 16 },
+        "pendY": { "type": "number" },
+        "pendT": { "type": "number" },
+        "groups": { "type": "array", "maxItems": 500 },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Firestore server timestamp" },
+        "updatedBy": { "type": "string", "maxLength": 320 }
+      },
+      "required": ["fid", "date", "pendY", "pendT", "groups", "updatedAt", "updatedBy"]
+    }
+  },
+  "firestore": {
+    "/shops/{shopId}": { "schema": "Shop", "description": "Shop workspace metadata, settings, counters, and authorized email allowlist" },
+    "/shops/{shopId}/customers/{docId}": { "schema": "Customer", "description": "Customer master and pending balances" },
+    "/shops/{shopId}/pending/{docId}": { "schema": "Pending", "description": "Dealer and pending holder accounts" },
+    "/shops/{shopId}/stock/{docId}": { "schema": "StockItem", "description": "Stock SKUs and barcode tags" },
+    "/shops/{shopId}/bills/{docId}": { "schema": "Bill", "description": "Wholesale invoices and line items" },
+    "/shops/{shopId}/activity/{docId}": { "schema": "Activity", "description": "Receipts, manual pending entries, and audit trail" },
+    "/shops/{shopId}/history/{docId}": { "schema": "DayHistory", "description": "Closed-day stock snapshots" }
+  }
+}

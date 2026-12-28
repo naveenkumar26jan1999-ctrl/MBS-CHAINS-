@@ -1,0 +1,115 @@
+'use strict';
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = __dirname;
+const PORT = parseInt(process.env.PORT || '8080', 10);
+const HOST = process.env.K_SERVICE ? '0.0.0.0' : '127.0.0.1';
+
+const CONFIG_PATH = path.join(ROOT, 'firebase-applet-config.json');
+const INDEX_PATH = path.join(ROOT, 'index.html');
+const BUNDLE_PATH = path.join(ROOT, 'public', 'firebase-bundle.js');
+
+function readPublicConfig() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+    return JSON.stringify({
+      apiKey: raw.apiKey || '',
+      authDomain: raw.authDomain || '',
+      projectId: raw.projectId || '',
+      storageBucket: raw.storageBucket || '',
+      messagingSenderId: raw.messagingSenderId || '',
+      appId: raw.appId || '',
+      firestoreDatabaseId: raw.firestoreDatabaseId || ''
+    });
+  } catch {
+    return '{}';
+  }
+}
+
+const CSP = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: https://*.googleusercontent.com",
+  "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.google.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.firebaseapp.com",
+  "frame-src 'self' blob: https://*.firebaseapp.com https://accounts.google.com",
+  "child-src 'self' blob: https://*.firebaseapp.com https://accounts.google.com",
+  "font-src 'self' data:",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'"
+].join('; ');
+
+function setSecurityHeaders(res) {
+  res.setHeader('Content-Security-Policy', CSP);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+}
+
+function sendFile(res, filePath, contentType, cacheControl) {
+  fs.readFile(filePath, (err, buf) => {
+    if (err) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not found');
+      return;
+    }
+    setSecurityHeaders(res);
+    res.setHeader('Content-Type', contentType);
+    if (cacheControl) res.setHeader('Cache-Control', cacheControl);
+    res.writeHead(200);
+    res.end(buf);
+  });
+}
+
+const server = http.createServer((req, res) => {
+  const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const p = reqUrl.pathname;
+
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Method not allowed');
+    return;
+  }
+
+  if (p === '/healthz') {
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('ok');
+    return;
+  }
+
+  if (p === '/' || p === '/index.html') {
+    sendFile(res, INDEX_PATH, 'text/html; charset=utf-8', 'no-cache');
+    return;
+  }
+
+  if (p === '/firebase-config.json') {
+    setSecurityHeaders(res);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    res.writeHead(200);
+    res.end(readPublicConfig());
+    return;
+  }
+
+  if (p === '/assets/firebase-bundle.js') {
+    sendFile(res, BUNDLE_PATH, 'application/javascript; charset=utf-8', 'public, max-age=3600');
+    return;
+  }
+
+  if (p === '/assets/app.js') {
+    sendFile(res, path.join(ROOT, 'public', 'app.js'), 'application/javascript; charset=utf-8', 'no-cache');
+    return;
+  }
+
+  res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('Not found');
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`SRI MBS CHAINS running at http://localhost:${PORT}`);
+});
