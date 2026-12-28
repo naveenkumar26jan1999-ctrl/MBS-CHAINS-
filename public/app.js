@@ -52,24 +52,23 @@ const C128_PATTERNS = [
   '114131','311141','411131','211412','211214','211232','2331112'
 ];
 
-function renderCode128SVG(svgEl, text, barHeight, targetWmm, targetHmm) {
+function code128Modules(text) {
   const s = String(text || '');
-  if (!s) return;
+  if (!s) return null;
   const codes = [104]; // Start Code B
   let sum = 104;
+  let pos = 1;
   for (let i = 0; i < s.length; i++) {
     const cc = s.charCodeAt(i);
     if (cc < 32 || cc > 126) continue;
     const val = cc - 32;
     codes.push(val);
-    sum += val * (i + 1);
+    sum += val * pos++;
   }
-  if (codes.length === 1) return;
+  if (codes.length === 1) return null;
   codes.push(sum % 103); // Check digit
   codes.push(106);       // Stop pattern
-
-  const quiet = 6;
-  const h = barHeight || 22;
+  const quiet = 8;
   let x = quiet;
   const rects = [];
   for (const c of codes) {
@@ -80,7 +79,15 @@ function renderCode128SVG(svgEl, text, barHeight, targetWmm, targetHmm) {
       x += w;
     }
   }
-  const totalW = x + quiet;
+  return { totalW: x + quiet, rects };
+}
+
+function renderCode128SVG(svgEl, text, barHeight, targetWmm, targetHmm) {
+  const s = String(text || '');
+  const enc = code128Modules(s);
+  if (!enc) return;
+  const h = barHeight || 22;
+  const { totalW, rects } = enc;
   const NS = 'http://www.w3.org/2000/svg';
   while (svgEl.firstChild) svgEl.removeChild(svgEl.firstChild);
   svgEl.setAttribute('viewBox', `0 0 ${totalW} ${h}`);
@@ -506,6 +513,7 @@ let rdate = '';
 let rmonth = '';
 let tdate = '';
 let lblCode = '';
+let selTags = new Set();
 let editTag = '';
 let last = {};
 let saveQueue = Promise.resolve();
@@ -2717,29 +2725,383 @@ function dealerRev(s) {
     if (h) h.bal = round3(n(h.bal) + n(s.dpure));
   }
 }
-function labelHTML(s) {
+const MM_TO_PT = 72 / 25.4;
+
+function isAsciiPrintable(s) {
+  return /^[\x20-\x7E]*$/.test(String(s || ''));
+}
+
+// Helvetica-Bold approximate advance widths (units per 1000 em) for exact offline fitting
+function hbCharWidth(ch) {
+  if (ch >= '0' && ch <= '9') return 556; // Helvetica-Bold digits (including '1') are tabular 556 em
+  if (ch === ' ') return 278;
+  if ('ijlI.,:;|!\'`'.includes(ch)) return 278;
+  if ('ft()[]{}'.includes(ch)) return 333;
+  if (ch === 'r') return 389;
+  if (ch === 's') return 556;
+  if ('mwMW'.includes(ch)) return ch === 'M' ? 833 : ch === 'W' ? 944 : ch === 'w' ? 778 : 889;
+  if (ch >= 'A' && ch <= 'Z') return 'GOQ'.includes(ch) ? 778 : ch === 'J' ? 556 : ('ABCDEFHKLNOPRSTUVXYZ'.includes(ch) ? 700 : 667);
+  if ('%&@'.includes(ch)) return 889;
+  if (ch === '-') return 333;
+  if ('/\\'.includes(ch)) return 278;
+  if (ch.charCodeAt(0) > 126) return 850; // wide fallback for Tamil/Unicode
+  return 565;
+}
+
+function measureHBTextPt(text, fontPt) {
+  let sum = 0;
+  const s = String(text || '');
+  for (let i = 0; i < s.length; i++) sum += hbCharWidth(s[i]);
+  return (sum / 1000) * fontPt;
+}
+
+function wrapIntoLines(text, maxLines) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return [''];
+  if (maxLines <= 1) return [words.join(' ')];
+  if (words.length === 1) {
+    const w = words[0];
+    const parts = [];
+    const step = Math.ceil(w.length / maxLines);
+    for (let i = 0; i < w.length; i += step) parts.push(w.slice(i, i + step));
+    return parts;
+  }
+  const totalLen = words.join(' ').length;
+  const target = totalLen / maxLines;
+  const lines = [];
+  let cur = '';
+  for (let i = 0; i < words.length; i++) {
+    const next = cur ? cur + ' ' + words[i] : words[i];
+    const remainLines = maxLines - lines.length;
+    if (cur && remainLines > 1 && next.length > target * 1.18) {
+      lines.push(cur);
+      cur = words[i];
+    } else {
+      cur = next;
+    }
+  }
+  if (cur) lines.push(cur);
+  // Balance 2-line split so lines are nearly equal length
+  if (maxLines === 2 && lines.length === 2 && words.length >= 2) {
+    let best = lines, bestDiff = Math.abs(lines[0].length - lines[1].length);
+    for (let k = 1; k < words.length; k++) {
+      const a = words.slice(0, k).join(' '), b = words.slice(k).join(' ');
+      const diff = Math.abs(a.length - b.length);
+      if (diff < bestDiff) { bestDiff = diff; best = [a, b]; }
+    }
+    return best;
+  }
+  return lines;
+}
+
+function layoutLabelText(rawText, maxWpt, maxHpt) {
+  const text = String(rawText || '').trim().replace(/\s+/g, ' ') || ' ';
+  const maxLinesList = [1, 2, 3, 4];
+  // First try crisp 1-line size from 7.2pt down to 5.0pt
+  for (let fp = 7.2; fp >= 5.0; fp = +(fp - 0.2).toFixed(2)) {
+    if (measureHBTextPt(text, fp) <= maxWpt && fp * 1.12 <= maxHpt) {
+      return { lines: [text], fontPt: fp, lineHpt: fp * 1.1 };
+    }
+  }
+  // Then try 2 lines (5.4pt -> 2.8pt), 3 lines (4.0pt -> 2.0pt), 4 lines (3.0pt -> 1.6pt)
+  const ranges = {
+    2: [5.4, 2.8, 1.1],
+    3: [4.0, 2.0, 1.08],
+    4: [3.0, 1.5, 1.05]
+  };
+  for (const ml of maxLinesList) {
+    if (ml === 1) continue;
+    const [hi, lo, lhMult] = ranges[ml];
+    const lines = wrapIntoLines(text, ml);
+    for (let fp = hi; fp >= lo; fp = +(fp - 0.2).toFixed(2)) {
+      const lh = fp * lhMult;
+      const fitsH = lines.length * lh <= maxHpt;
+      const fitsW = lines.every(ln => measureHBTextPt(ln, fp) <= maxWpt);
+      if (fitsH && fitsW) return { lines, fontPt: fp, lineHpt: lh };
+    }
+  }
+  // Extreme fallback: 4 lines scaled precisely to fit box
+  const lines = wrapIntoLines(text, 4);
+  let fp = 2.4;
+  while (fp > 1.2) {
+    const lh = fp * 1.05;
+    if (lines.length * lh <= maxHpt && lines.every(ln => measureHBTextPt(ln, fp) <= maxWpt)) {
+      return { lines, fontPt: fp, lineHpt: lh };
+    }
+    fp = +(fp - 0.1).toFixed(2);
+  }
+  return { lines, fontPt: 1.2, lineHpt: 1.3 };
+}
+
+function layoutWeightText(text, maxWpt, maxHpt) {
+  for (let fp = Math.min(8.2, maxHpt * 0.9); fp >= 3.8; fp = +(fp - 0.2).toFixed(2)) {
+    if (measureHBTextPt(text, fp) <= maxWpt) return fp;
+  }
+  return 3.8;
+}
+
+function labelHTML(s, wMm, hMm) {
   // Touch, profit, and dealer are NEVER printed on customer-facing barcode labels.
-  return `<div class="lbl">
-    <div class="hA"><svg class="bc" data-c="${esc(s.code)}"></svg><div class="lc">${esc(s.code)}</div></div>
-    <div class="hB"><div class="ln">${esc(s.desc)}</div><div class="lw">${f3(s.aw)} g</div></div>
+  const w = wMm || LW(), h = hMm || LH();
+  const wBpt = (w * 0.357 - 1.0) * MM_TO_PT;
+  const nameHpt = (h * 0.56 - 0.4) * MM_TO_PT;
+  const wtHpt = (h * 0.40) * MM_TO_PT;
+  const wtText = `${f3(s.aw)} g`;
+  const nameFit = layoutLabelText(s.desc, wBpt, nameHpt);
+  const wtPt = layoutWeightText(wtText, wBpt, wtHpt);
+  const codePt = Math.max(3.6, Math.min(5.4, h * 0.54));
+  const linesHtml = nameFit.lines.map(ln => `<div>${esc(ln)}</div>`).join('');
+  return `<div class="lbl" style="width:${w}mm;height:${h}mm">
+    <div class="hA"><svg class="bc" data-c="${esc(s.code)}"></svg><div class="lc" style="font-size:${codePt.toFixed(1)}pt">${esc(s.code)}</div></div>
+    <div class="hB"><div class="ln" style="font-size:${nameFit.fontPt.toFixed(1)}pt;line-height:1.08">${linesHtml}</div><div class="lw" style="font-size:${wtPt.toFixed(1)}pt">${esc(wtText)}</div></div>
     <div class="hT"></div>
   </div>`;
 }
+
 function drawBarcodes(scope) {
   const root = scope || document;
-  root.querySelectorAll('svg.bc').forEach(el => renderCode128SVG(el, el.dataset.c || '', 22));
+  root.querySelectorAll('svg.bc').forEach(el => renderCode128SVG(el, el.dataset.c || '', 24));
+}
+
+function pdfEscapeStr(str) {
+  return String(str || '').replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+}
+
+function renderLabelToJpegBytes(s, wMm, hMm) {
+  const dpi = 300;
+  const pxW = Math.max(120, Math.round((wMm / 25.4) * dpi));
+  const pxH = Math.max(60, Math.round((hMm / 25.4) * dpi));
+  const canvas = document.createElement('canvas');
+  canvas.width = pxW;
+  canvas.height = pxH;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, pxW, pxH);
+  ctx.fillStyle = '#000000';
+
+  const pxPerMm = dpi / 25.4;
+  const pxPerPt = dpi / 72;
+  const wA = pxW * 0.357;
+  const wB = pxW * 0.357;
+  const xB = wA;
+
+  // Barcode in left panel
+  const enc = code128Modules(s.code);
+  if (enc) {
+    const padX = 0.8 * pxPerMm;
+    const availW = wA - 2 * padX;
+    const modW = availW / enc.totalW;
+    const barTop = 0.6 * pxPerMm;
+    const barH = pxH * 0.64;
+    for (const [rx, rw] of enc.rects) {
+      ctx.fillRect(padX + rx * modW, barTop, Math.max(1, rw * modW), barH);
+    }
+  }
+  const codePx = Math.max(9, Math.min(5.4, hMm * 0.54) * pxPerPt);
+  ctx.font = `700 ${codePx}px Arial, Helvetica, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(s.code || ''), wA / 2, pxH * 0.86);
+
+  // Middle panel auto-fit (supports Tamil/Unicode via browser font engine)
+  const padB = 0.6 * pxPerMm;
+  const innerW = wB - 2 * padB;
+  const nameTop = 0.45 * pxPerMm;
+  const nameH = pxH * 0.56 - nameTop;
+  const words = String(s.desc || '').trim().split(/\s+/).filter(Boolean);
+  let chosen = [String(s.desc || '').trim()], chosenPx = 7.2 * pxPerPt;
+  const tryLines = (maxL, hiPt, loPt) => {
+    const lines = maxL === 1 ? [words.join(' ')] : wrapIntoLines(words.join(' '), maxL);
+    for (let fp = hiPt; fp >= loPt; fp -= 0.25) {
+      const fpx = fp * pxPerPt;
+      ctx.font = `700 ${fpx}px Arial, "Nirmala UI", sans-serif`;
+      const fitsW = lines.every(ln => ctx.measureText(ln).width <= innerW);
+      const fitsH = lines.length * (fpx * 1.12) <= nameH;
+      if (fitsW && fitsH) { chosen = lines; chosenPx = fpx; return true; }
+    }
+    return false;
+  };
+  if (!tryLines(1, 7.2, 4.8) && !tryLines(2, 5.4, 2.8) && !tryLines(3, 4.0, 2.0) && !tryLines(4, 3.0, 1.4)) {
+    chosen = wrapIntoLines(words.join(' '), 4);
+    chosenPx = 1.6 * pxPerPt;
+  }
+  ctx.font = `700 ${chosenPx}px Arial, "Nirmala UI", sans-serif`;
+  const lhPx = chosenPx * 1.12;
+  const blockH = chosen.length * lhPx;
+  const startY = nameTop + (nameH - blockH) / 2 + lhPx / 2;
+  chosen.forEach((ln, idx) => ctx.fillText(ln, xB + wB / 2, startY + idx * lhPx));
+
+  // Weight line
+  const wtText = `${f3(s.aw)} g`;
+  let wtPx = Math.min(8.2, hMm * 0.36 * 2.83) * pxPerPt;
+  ctx.font = `700 ${wtPx}px Arial, Helvetica, sans-serif`;
+  while (wtPx > 10 && ctx.measureText(wtText).width > innerW) {
+    wtPx -= 0.5;
+    ctx.font = `700 ${wtPx}px Arial, Helvetica, sans-serif`;
+  }
+  ctx.fillText(wtText, xB + wB / 2, pxH * 0.78);
+
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.98);
+  const b64 = dataUrl.split(',')[1] || '';
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return { bytes, pxW, pxH };
+}
+
+function buildLabelsPDF(tags, wMm, hMm) {
+  const te = new TextEncoder();
+  const Wpt = +(wMm * MM_TO_PT).toFixed(3);
+  const Hpt = +(hMm * MM_TO_PT).toFixed(3);
+  const parts = [];
+  let offset = 0;
+  const offsets = [0]; // index 0 unused
+
+  const pushBytes = u8 => { parts.push(u8); offset += u8.length; };
+  const pushStr = str => pushBytes(te.encode(str));
+  const addObj = (id, bodyBytes) => {
+    offsets[id] = offset;
+    pushStr(`${id} 0 obj\n`);
+    pushBytes(bodyBytes);
+    pushStr('\nendobj\n');
+  };
+  const addStrObj = (id, s) => addObj(id, te.encode(s));
+  const addStreamObj = (id, dictExtras, streamBytes) => {
+    offsets[id] = offset;
+    pushStr(`${id} 0 obj\n<< /Length ${streamBytes.length}${dictExtras ? ' ' + dictExtras : ''} >>\nstream\n`);
+    pushBytes(streamBytes);
+    pushStr('\nendstream\nendobj\n');
+  };
+
+  // PDF Header with binary comment marker
+  pushBytes(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x34, 0x0A, 0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]));
+
+  // Pre-allocate IDs: 1=Catalog, 2=Pages, 3=Helvetica-Bold Font
+  let nextId = 4;
+  const pageIds = [];
+  const pagePlans = tags.map(t => {
+    const useRaster = !isAsciiPrintable(t.desc) || !isAsciiPrintable(t.code);
+    const plan = { tag: t, useRaster, pageId: 0, contentId: 0, imgId: 0 };
+    plan.contentId = nextId++;
+    if (useRaster) plan.imgId = nextId++;
+    plan.pageId = nextId++;
+    pageIds.push(plan.pageId);
+    return plan;
+  });
+
+  addStrObj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+  addStrObj(2, `<< /Type /Pages /Kids [${pageIds.map(id => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`);
+  addStrObj(3, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+
+  const wA = Wpt * 0.357;
+  const wB = Wpt * 0.357;
+  const xB = wA;
+  const padAmm = 0.7 * MM_TO_PT;
+  const padBmm = 0.55 * MM_TO_PT;
+
+  for (const plan of pagePlans) {
+    const s = plan.tag;
+    if (plan.useRaster) {
+      const img = renderLabelToJpegBytes(s, wMm, hMm);
+      addStreamObj(
+        plan.imgId,
+        `/Type /XObject /Subtype /Image /Width ${img.pxW} /Height ${img.pxH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`,
+        img.bytes
+      );
+      const cs = `q ${Wpt} 0 0 ${Hpt} 0 0 cm /Im1 Do Q\n`;
+      addStreamObj(plan.contentId, '', te.encode(cs));
+      addStrObj(
+        plan.pageId,
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${Wpt} ${Hpt}] /Resources << /XObject << /Im1 ${plan.imgId} 0 R >> >> /Contents ${plan.contentId} 0 R >>`
+      );
+    } else {
+      const lines = [];
+      // Crisp white background covering full label
+      lines.push(`1 1 1 rg 0 0 ${Wpt} ${Hpt} re f`);
+      lines.push('0 0 0 rg');
+
+      // Left panel (hA): Vector Code 128B barcode + code string
+      const enc = code128Modules(s.code);
+      const codePt = Math.max(3.6, Math.min(5.2, hMm * 0.52));
+      const codeY = Math.max(1.2, Hpt * 0.08);
+      if (enc) {
+        const availW = wA - 2 * padAmm;
+        const modW = availW / enc.totalW;
+        const barBot = codeY + codePt * 1.05;
+        const barTop = Hpt - 1.2;
+        const barH = Math.max(6, barTop - barBot);
+        for (const [rx, rw] of enc.rects) {
+          lines.push(`${(padAmm + rx * modW).toFixed(3)} ${barBot.toFixed(3)} ${(rw * modW).toFixed(3)} ${barH.toFixed(3)} re f`);
+        }
+      }
+      const codeText = String(s.code || '');
+      const codeW = measureHBTextPt(codeText, codePt);
+      const codeX = Math.max(0.5, (wA - codeW) / 2);
+      lines.push(`BT /F1 ${codePt.toFixed(2)} Tf ${codeX.toFixed(3)} ${codeY.toFixed(3)} Td (${pdfEscapeStr(codeText)}) Tj ET`);
+
+      // Middle panel (hB): Auto-fitted Piece Name + Weight (NO touch/profit/dealer!)
+      const innerWB = wB - 2 * padBmm;
+      const wtText = `${f3(s.aw)} g`;
+      const wtBoxH = Hpt * 0.36;
+      const wtPt = layoutWeightText(wtText, innerWB, wtBoxH);
+      const wtW = measureHBTextPt(wtText, wtPt);
+      const wtX = xB + (wB - wtW) / 2;
+      const wtY = Math.max(1.6, Hpt * 0.13);
+
+      const nameBot = wtY + wtPt * 0.95;
+      const nameTop = Hpt - 1.0;
+      const nameBoxH = Math.max(4, nameTop - nameBot);
+      const nameFit = layoutLabelText(s.desc, innerWB, nameBoxH);
+      const totalNameH = nameFit.lines.length * nameFit.lineHpt;
+      const firstBaseY = nameBot + (nameBoxH - totalNameH) / 2 + totalNameH - nameFit.fontPt * 0.88;
+      nameFit.lines.forEach((ln, idx) => {
+        const lw = measureHBTextPt(ln, nameFit.fontPt);
+        const lx = xB + Math.max(padBmm, (wB - lw) / 2);
+        const ly = firstBaseY - idx * nameFit.lineHpt;
+        lines.push(`BT /F1 ${nameFit.fontPt.toFixed(2)} Tf ${lx.toFixed(3)} ${ly.toFixed(3)} Td (${pdfEscapeStr(ln)}) Tj ET`);
+      });
+      lines.push(`BT /F1 ${wtPt.toFixed(2)} Tf ${wtX.toFixed(3)} ${wtY.toFixed(3)} Td (${pdfEscapeStr(wtText)}) Tj ET`);
+
+      addStreamObj(plan.contentId, '', te.encode(lines.join('\n') + '\n'));
+      addStrObj(
+        plan.pageId,
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${Wpt} ${Hpt}] /Resources << /Font << /F1 3 0 R >> >> /Contents ${plan.contentId} 0 R >>`
+      );
+    }
+  }
+
+  const xrefOffset = offset;
+  let xref = `xref\n0 ${nextId}\n0000000000 65535 f \n`;
+  for (let i = 1; i < nextId; i++) {
+    xref += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+  }
+  xref += `trailer\n<< /Size ${nextId} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  pushStr(xref);
+
+  const out = new Uint8Array(offset);
+  let pos = 0;
+  for (const part of parts) { out.set(part, pos); pos += part.length; }
+  return out;
 }
 
 function vTags() {
   const w = LW(), h = LH(), d = tdate || today(), L = tagsOn(d), cur = curTag();
+  // Prune deleted tag codes from selection set
+  const existingCodes = new Set(D.stock.filter(x => x.tg).map(x => x.code));
+  for (const c of Array.from(selTags)) { if (!existingCodes.has(c)) selTags.delete(c); }
+  const allOnDateChecked = L.length > 0 && L.every(s => selTags.has(s.code));
+  const selCount = selTags.size;
   const et = editTag ? D.stock.find(x => x.code === editTag && x.tg) : null;
   const edit = et ? `<div class="card card-gold"><div class="card-hd"><h2 class="card-title">Edit Tag ${esc(et.code)}</h2></div>
-    <label class="fl" for="eTn">Piece Name</label><input id="eTn" value="${esc(et.desc)}">
+    <label class="fl" for="eTn">Piece Name</label><input id="eTn" maxlength="120" value="${esc(et.desc)}">
     <div class="row"><div><label class="fl" for="eTp">Pieces</label><input id="eTp" type="number" min="1" step="1" value="${et.aq}"></div><div><label class="fl" for="eTg">Weight g</label><input id="eTg" type="number" min="0.001" step="0.001" value="${et.aw}"></div></div>
     <div class="row"><div><label class="fl" for="eTpt">Purchase Touch %</label><input id="eTpt" type="number" min="0.01" max="100" step="0.01" value="${et.pt || +(et.j * 100).toFixed(2)}"></div><div><label class="fl" for="eTst">Sale Touch %</label><input id="eTst" type="number" min="0.01" max="100" step="0.01" value="${et.st}"></div></div>
     <div class="mut small mb8">Weight and pieces can only change before the tag is sold.</div>
     <div class="flex"><button type="button" class="btn" data-action="save-tag">Save Changes</button><button type="button" class="btn btn-sec" data-action="cancel-tag">Cancel</button></div></div>` : '';
-  const rows = L.map(s => `<tr>
+  const rows = L.map(s => {
+    const isChk = selTags.has(s.code);
+    return `<tr>
+    <td><input type="checkbox" class="tag-chk" data-change="toggle-tag-sel" data-code="${esc(s.code)}" aria-label="Select ${esc(s.code)}"${isChk ? ' checked' : ''}></td>
     <td class="mono bold">${esc(s.code)}</td>
     <td>${esc(s.desc)}</td>
     <td class="num">${bq(s)}</td>
@@ -2749,20 +3111,24 @@ function vTags() {
     <td>${esc(s.dealer || '—')}</td>
     <td class="num">
       <div class="flex" style="justify-content:flex-end;gap:4px">
-        <button type="button" class="btn btn-sec btn-sm" data-action="sel-lbl" data-code="${esc(s.code)}">Select</button>
+        <button type="button" class="btn btn-sec btn-sm" data-action="sel-lbl" data-code="${esc(s.code)}">Preview</button>
+        <button type="button" class="btn btn-gold btn-sm" data-action="print-single-tag" data-code="${esc(s.code)}">Print</button>
         <button type="button" class="btn btn-sec btn-sm" data-action="edit-tag" data-code="${esc(s.code)}">Edit</button>
         ${canManageData() ? `<button type="button" class="btn btn-danger btn-sm" data-action="del-tag" data-code="${esc(s.code)}">Del</button>` : ''}
       </div>
     </td>
-  </tr>`).join('');
+  </tr>`;
+  }).join('');
   return `<div class="page-head">
-    <div><h1 class="page-title">Tags &amp; Barcode Labels</h1><p class="page-sub">Offline Code 128B generator · TSC TTP-244 Pro (${w} × ${h} mm)</p></div>
-    ${cur ? `<button type="button" class="btn btn-gold btn-sm" data-action="print-label">${ICONS.print} Print Selected Label</button>` : ''}
+    <div><h1 class="page-title">Tags &amp; Barcode Labels</h1><p class="page-sub">Vector PDF &amp; Code 128B · TSC TTP-244 Pro (${w} × ${h} mm) · Auto-fit long names</p></div>
+    <div class="flex">
+      ${selCount > 0 ? `<button type="button" class="btn btn-sec btn-sm" data-action="clear-tag-sel">Clear (${selCount})</button><button type="button" class="btn btn-gold btn-sm" data-action="print-sel-tags">${ICONS.print} Print Selected (${selCount})</button>` : (cur ? `<button type="button" class="btn btn-gold btn-sm" data-action="print-label">${ICONS.print} Print Preview Label</button>` : '')}
+    </div>
   </div>
   <div class="grid-2">
     <div class="card">
       <div class="card-hd"><h2 class="card-title">${ICONS.plus}Create Tag</h2></div>
-      <label class="fl" for="tn">Piece Name</label><input id="tn" placeholder="e.g. FANCE CHAIN">
+      <label class="fl" for="tn">Piece Name (auto-resizes to fit label)</label><input id="tn" maxlength="120" placeholder="e.g. FANCE CHAIN">
       <div class="row"><div><label class="fl" for="tp">Pieces</label><input id="tp" type="number" min="1" step="1" value="1"></div><div><label class="fl" for="tg">Weight g</label><input id="tg" type="number" min="0.001" step="0.001" placeholder="0.000"></div></div>
       <div class="row"><div><label class="fl" for="tpt">Buy Touch %</label><input id="tpt" type="number" min="0.01" max="100" step="0.01" placeholder="91.6"></div><div><label class="fl" for="tst">Sale Touch %</label><input id="tst" type="number" min="0.01" max="100" step="0.01" placeholder="92.0"></div></div>
       <label class="fl" for="td">Bought From (Dealer, optional)</label><input id="td" placeholder="Dealer name">
@@ -2771,27 +3137,28 @@ function vTags() {
     <div class="card">
       <div class="card-hd"><h2 class="card-title">${ICONS.print}Label Preview &amp; Size</h2></div>
       <div class="lbl-stage">
-        ${cur ? `<div class="small mut">Selected: <b class="mono">${esc(cur.code)}</b></div><div id="lblPreview">${labelHTML(cur)}</div><div class="small mut">Left 25 mm: barcode · Middle 25 mm: name &amp; weight · Right 20 mm: plain tail</div>` : `<div class="mut">No tags created on ${esc(d)}.</div>`}
+        ${cur ? `<div class="small mut">Previewing: <b class="mono">${esc(cur.code)}</b></div><div id="lblPreview">${labelHTML(cur, w, h)}</div><div class="small mut">Left 25 mm: barcode · Middle 25 mm: auto-fit name &amp; weight · Right 20 mm: plain tail</div>` : `<div class="mut">No tags created on ${esc(d)}.</div>`}
       </div>
       <div class="row mt12">
         <div><label class="fl" for="lbw">Width (mm)</label><input id="lbw" type="number" min="20" max="104" value="${w}"></div>
         <div><label class="fl" for="lbh">Height (mm)</label><input id="lbh" type="number" min="8" max="60" value="${h}"></div>
         <div><button type="button" class="btn btn-sec" data-action="set-lbl">Save Size</button></div>
       </div>
-      <details class="guide"><summary>TSC TTP-244 Pro printer setup help</summary><p>Choose <b>TSC TTP-244 Pro</b>, paper size <b>${w} × ${h} mm</b>, margins <b>None</b>, scale <b>100%</b> (no Fit to page). Touch, profit, and dealer are never printed on labels. If Chrome Print Preview keeps spinning or the printer is missing, click <b>Open Print Tab</b> and press <b>Ctrl+Shift+P</b> (Windows System Print Dialog), and check power, USB cable, roll, and Windows Settings → Bluetooth &amp; devices → Printers &amp; scanners.</p></details>
+      <details class="guide"><summary>TSC TTP-244 Pro printer setup help</summary><p>Labels now generate as exact-size <b>${w} × ${h} mm Vector PDFs</b> (1 page per label) so Edge &amp; Chrome preview never hangs on "0 sheets of paper". Choose <b>TSC TTP-244 Pro</b>, paper size <b>${w} × ${h} mm</b>, margins <b>None</b>, scale <b>100%</b>. Long piece names automatically shrink/wrap to fit without cutting off.</p></details>
     </div>
   </div>
   ${edit}
   <div class="card"><div class="row"><div><label class="fl" for="td2">Tags by Date</label><input type="date" id="td2" value="${esc(d)}" data-change="pick-tdate"></div></div></div>
+  ${selCount > 0 ? `<div class="lbl-sel-bar"><div><b>${selCount} tag(s) selected</b> <span class="mut small">— prints 1 label per page (${w} × ${h} mm PDF)</span></div><div class="flex"><button type="button" class="btn btn-sec btn-sm" data-action="clear-tag-sel">Clear Selection</button><button type="button" class="btn btn-gold btn-sm" data-action="print-sel-tags">${ICONS.print} Print All ${selCount} Labels</button></div></div>` : ''}
   <div class="card wrap"><table>
-    <thead><tr><th>Tag</th><th>Piece</th><th class="num">Pcs</th><th class="num">Gms</th><th class="num">Buy %</th><th class="num">Sell %</th><th>Dealer</th><th class="num">Actions</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="8" class="mut">No tags on this date.</td></tr>'}</tbody>
+    <thead><tr><th><input type="checkbox" class="tag-chk" data-change="toggle-all-tags" aria-label="Select all tags on this date"${allOnDateChecked ? ' checked' : ''}></th><th>Tag</th><th>Piece</th><th class="num">Pcs</th><th class="num">Gms</th><th class="num">Buy %</th><th class="num">Sell %</th><th>Dealer</th><th class="num">Actions</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="9" class="mut">No tags on this date.</td></tr>'}</tbody>
   </table></div>`;
 }
 
 function newTag() {
   if (requireAuth()) return;
-  const desc = clean($('#tn').value, 60), pcs = n($('#tp').value), gms = round3(n($('#tg').value)), pt = n($('#tpt').value), st = n($('#tst').value), dealer = clean($('#td').value, 60);
+  const desc = clean($('#tn').value, 120), pcs = n($('#tp').value), gms = round3(n($('#tg').value)), pt = n($('#tpt').value), st = n($('#tst').value), dealer = clean($('#td').value, 60);
   if (!desc || !Number.isInteger(pcs) || pcs < 1 || !(gms > 0)) return toast('Enter piece name, whole pieces (≥1), and positive weight.', 'err');
   if (!(pt > 0 && pt <= 100) || !(st > 0 && st <= 100)) return toast('Enter purchase and sale touch between 0 and 100%.', 'err');
   D.tagN = (D.tagN || 0) + 1;
@@ -2806,7 +3173,7 @@ function newTag() {
 function saveTag() {
   if (requireAuth()) return;
   const s = D.stock.find(x => x.code === editTag && x.tg); if (!s) return toast('Tag not found.', 'err');
-  const desc = clean($('#eTn').value, 60), pcs = n($('#eTp').value), gms = round3(n($('#eTg').value)), pt = n($('#eTpt').value), st = n($('#eTst').value);
+  const desc = clean($('#eTn').value, 120), pcs = n($('#eTp').value), gms = round3(n($('#eTg').value)), pt = n($('#eTpt').value), st = n($('#eTst').value);
   if (!desc || !Number.isInteger(pcs) || pcs < 1 || !(gms > 0)) return toast('Enter piece name, whole pieces, and positive weight.', 'err');
   if (!(pt > 0 && pt <= 100) || !(st > 0 && st <= 100)) return toast('Enter touch between 0 and 100%.', 'err');
   const sold = n(s.sq) > 0 || n(s.xq) > 0 || D.bills.some(b => (b.items || []).some(it => it.tag === s.code));
@@ -2832,6 +3199,7 @@ function confirmDelTag(code) {
         dealerRev(s);
         D.stock = D.stock.filter(x => x !== s);
         if (lblCode === code) lblCode = '';
+        selTags.delete(code);
         audit(`Deleted tag ${code}`, 'tag');
         toast(`Tag ${code} deleted.`, 'ok'); closeModal(); render();
       });
@@ -3338,7 +3706,7 @@ function confirmResetFresh() {
         D = freshData();
         D.set.name = activeShopMeta ? (D.set.name || 'SRI MBS CHAINS') : 'SRI MBS CHAINS';
         lastSyncedSnap = serializeLedger(D);
-        dr = emptyDraft(); invNo = 0; editNo = 0; edCust = ''; editTag = '';
+        dr = emptyDraft(); invNo = 0; editNo = 0; edCust = ''; editTag = ''; selTags.clear();
         toast('All entries cleared. Ready for fresh data entry!', 'ok');
         closeModal(); render();
       } catch (err) {
@@ -3384,7 +3752,7 @@ function handleBackupText(raw) {
   });
 }
 
-/* ---------- Isolated Print Preview & Print Router (Chrome & Thermal Printer Safe) ---------- */
+/* ---------- Isolated Print Preview & Vector PDF Label Printer (Edge/Chrome & Thermal Safe) ---------- */
 let printPreviewState = null;
 
 function buildPrintDocument({ title, mode, bodyHTML, w, h }) {
@@ -3403,16 +3771,17 @@ function buildPrintDocument({ title, mode, bodyHTML, w, h }) {
   `;
 
   const modeCSS = mode === 'label' ? `
-    html, body { width: ${w}mm; height: ${h}mm; overflow: hidden; }
-    .lbl { width: ${w}mm; height: ${h}mm; display: flex; flex-direction: row; margin: 0; padding: 0; overflow: hidden; background: #fff; color: #000; border: 0; }
-    .hA, .hB, .hT { height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 0.35mm; overflow: hidden; text-align: center; }
+    .lbl-page { width: ${w}mm; height: ${h}mm; display: table; table-layout: fixed; page-break-after: always; break-after: page; background: #fff; color: #000; }
+    .lbl-page:last-child { page-break-after: auto; break-after: auto; }
+    .lbl { width: ${w}mm; height: ${h}mm; display: table-row; }
+    .hA, .hB, .hT { display: table-cell; vertical-align: middle; text-align: center; padding: 0.3mm 0.4mm; }
     .hA { width: 35.7%; }
     .hB { width: 35.7%; }
     .hT { width: 28.6%; background: #fff; }
-    .hA svg { display: block; max-width: 96%; max-height: 66%; }
-    .ln { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; font-weight: 700; font-size: 7pt; line-height: 1.1; }
-    .lw { font-weight: 700; font-size: 8.2pt; line-height: 1.1; font-variant-numeric: tabular-nums; }
-    .lc { font-size: 5.5pt; line-height: 1.1; margin-top: 0.2mm; letter-spacing: 0.03em; }
+    .hA svg { display: block; margin: 0 auto; max-width: 96%; max-height: 64%; }
+    .ln { font-weight: 700; line-height: 1.08; word-break: break-word; }
+    .lw { font-weight: 700; line-height: 1.05; margin-top: 0.3mm; }
+    .lc { line-height: 1.05; margin-top: 0.2mm; letter-spacing: 0.03em; }
   ` : mode === 'invoice' ? `
     body { font-size: 8.5pt; line-height: 1.3; }
     .inv { width: 100%; max-width: 200mm; margin: 0 auto; padding: 0; border: 0; background: #fff; }
@@ -3465,7 +3834,14 @@ function buildPrintDocument({ title, mode, bodyHTML, w, h }) {
 </html>`;
 }
 
+function revokePreviewUrls(st) {
+  if (!st) return;
+  if (st.blobUrl) try { URL.revokeObjectURL(st.blobUrl); } catch {}
+  if (st.pdfUrl) try { URL.revokeObjectURL(st.pdfUrl); } catch {}
+}
+
 function closePrintPreview() {
+  revokePreviewUrls(printPreviewState);
   printPreviewState = null;
   const root = $('#printModalRoot');
   if (root) root.innerHTML = '';
@@ -3474,11 +3850,74 @@ function closePrintPreview() {
   if (pa) pa.innerHTML = '';
 }
 
-function openPrintPreview({ title, filename, mode, bodyHTML, w, h }) {
-  const html = buildPrintDocument({ title, mode, bodyHTML, w, h });
-  printPreviewState = { title, filename: filename || 'SRI_MBS_print.html', mode, html, w, h };
+function openLabelPrintPreview(tags) {
+  if (!Array.isArray(tags) || !tags.length) return toast('Select at least one tag to print.', 'err');
+  closePrintPreview();
+  const w = LW(), h = LH();
+  updateLabelCssVars();
 
-  // Keep #printArea populated only as fallback for direct Ctrl+P
+  let pdfBytes, pdfBlob, pdfUrl = '';
+  try {
+    pdfBytes = buildLabelsPDF(tags, w, h);
+    pdfBlob = new Blob([pdfBytes], { type: 'application/pdf' });
+    pdfUrl = URL.createObjectURL(pdfBlob);
+  } catch (err) {
+    console.error('PDF build error:', err);
+  }
+
+  const count = tags.length;
+  const title = count === 1
+    ? `Barcode Label ${tags[0].code} (${w} × ${h} mm)`
+    : `${count} Barcode Labels (${w} × ${h} mm)`;
+  const pdfFilename = count === 1
+    ? `SRI_MBS_Label_${tags[0].code}_${w}x${h}mm.pdf`
+    : `SRI_MBS_Labels_${count}x_${w}x${h}mm.pdf`;
+
+  const htmlPages = tags.map(t => `<div class="lbl-page">${labelHTML(t, w, h)}</div>`).join('');
+  const html = buildPrintDocument({ title, mode: 'label', bodyHTML: htmlPages, w, h });
+  const blobUrl = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+
+  printPreviewState = { title, filename: pdfFilename, mode: 'label', html, blobUrl, pdfBlob, pdfUrl, w, h, count };
+
+  const cardsHtml = tags.map((t, idx) => `<div class="lbl-preview-card">
+    <div class="lbl-preview-meta">Label ${idx + 1} of ${count} · <span class="mono">${esc(t.code)}</span> · ${esc(f3(t.aw))} g</div>
+    ${labelHTML(t, w, h)}
+  </div>`).join('');
+
+  const root = $('#printModalRoot');
+  if (!root) return openPrintTab();
+  root.innerHTML = `<div class="modal-backdrop print-modal-backdrop" data-action="print-backdrop">
+    <div class="modal print-modal" role="dialog" aria-modal="true" aria-labelledby="printModalTitle">
+      <div class="print-modal-hd">
+        <div>
+          <h3 id="printModalTitle">${esc(title)}</h3>
+          <div class="mut small">Exact Vector PDF · ${count} page(s) · ${w} × ${h} mm · Margins: None · Scale: 100%</div>
+        </div>
+        <button type="button" class="btn btn-sec btn-sm" data-action="print-close">Close</button>
+      </div>
+      <div class="print-frame-wrap">
+        <div class="lbl-stack-wrap">${cardsHtml}</div>
+      </div>
+      ${pdfUrl ? `<iframe id="printFrame" class="print-pdf-hidden" src="${pdfUrl}" title="${esc(title)}"></iframe>` : `<iframe id="printFrame" class="print-pdf-hidden" src="${blobUrl}" title="${esc(title)}"></iframe>`}
+      <div class="print-tip">Click <b>Print Now</b> to print all ${count} label(s) directly as an exact ${w} × ${h} mm PDF (fixes Edge/Chrome "0 sheets of paper" spinning). If your printer driver still needs a viewer, click <b>Open PDF</b> or <b>Save PDF</b>.</div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-sec btn-sm" data-action="print-save-html">${ICONS.dl} Save PDF</button>
+        <button type="button" class="btn btn-sec btn-sm" data-action="print-open-tab">Open PDF</button>
+        <button type="button" class="btn btn-gold btn-sm" data-action="print-now">${ICONS.print} Print ${count > 1 ? `All ${count} Labels` : 'Now'}</button>
+      </div>
+    </div>
+  </div>`;
+  drawBarcodes(root);
+  const focusBtn = root.querySelector('[data-action="print-now"]');
+  if (focusBtn) focusBtn.focus();
+}
+
+function openPrintPreview({ title, filename, mode, bodyHTML, w, h }) {
+  closePrintPreview();
+  const html = buildPrintDocument({ title, mode, bodyHTML, w, h });
+  const blobUrl = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+  printPreviewState = { title, filename: filename || 'SRI_MBS_print.html', mode, html, blobUrl, w, h };
+
   const pa = $('#printArea');
   if (pa) {
     pa.innerHTML = bodyHTML;
@@ -3488,9 +3927,7 @@ function openPrintPreview({ title, filename, mode, bodyHTML, w, h }) {
 
   const root = $('#printModalRoot');
   if (!root) return openPrintTab();
-  const sizeNote = mode === 'label'
-    ? `Label size ${w} × ${h} mm · Margins: None · Scale: 100%`
-    : 'A4 Portrait · Margins: Minimum/Default · Scale: 100%';
+  const sizeNote = 'A4 Portrait · Margins: Minimum/Default · Scale: 100%';
   root.innerHTML = `<div class="modal-backdrop print-modal-backdrop" data-action="print-backdrop">
     <div class="modal print-modal" role="dialog" aria-modal="true" aria-labelledby="printModalTitle">
       <div class="print-modal-hd">
@@ -3501,9 +3938,9 @@ function openPrintPreview({ title, filename, mode, bodyHTML, w, h }) {
         <button type="button" class="btn btn-sec btn-sm" data-action="print-close">Close</button>
       </div>
       <div class="print-frame-wrap">
-        <iframe id="printFrame" class="print-iframe" title="${esc(title)}"></iframe>
+        <iframe id="printFrame" class="print-iframe" src="${blobUrl}" title="${esc(title)}"></iframe>
       </div>
-      <div class="print-tip">If Chrome preview keeps spinning or doesn't list your printer, click <b>Open Print Tab</b> and press <b>Ctrl+Shift+P</b> (Windows System Print Dialog), or click <b>Save HTML</b>.</div>
+      <div class="print-tip">If browser preview hangs, click <b>Open Print Tab</b> and press <b>Ctrl+P</b> (or <b>Ctrl+Shift+P</b>), or click <b>Save HTML</b>.</div>
       <div class="modal-actions">
         <button type="button" class="btn btn-sec btn-sm" data-action="print-save-html">${ICONS.dl} Save HTML</button>
         <button type="button" class="btn btn-sec btn-sm" data-action="print-open-tab">Open Print Tab</button>
@@ -3511,11 +3948,6 @@ function openPrintPreview({ title, filename, mode, bodyHTML, w, h }) {
       </div>
     </div>
   </div>`;
-  const frame = $('#printFrame');
-  if (frame) {
-    frame.srcdoc = html;
-    if (mode === 'label') frame.classList.add('is-label');
-  }
   const focusBtn = root.querySelector('[data-action="print-now"]');
   if (focusBtn) focusBtn.focus();
 }
@@ -3523,49 +3955,59 @@ function openPrintPreview({ title, filename, mode, bodyHTML, w, h }) {
 function triggerIframePrint() {
   const frame = $('#printFrame');
   if (!frame || !frame.contentWindow) {
-    toast('Preview frame not ready. Click Open Print Tab to print.', 'err');
-    return;
+    return openPrintTab();
   }
   const run = () => {
     try {
       frame.contentWindow.focus();
       frame.contentWindow.print();
     } catch {
-      toast('Direct print is blocked by this browser. Click Open Print Tab or Save HTML.', 'err');
+      toast('Direct print blocked — opening printable file instead.', 'warn');
+      openPrintTab();
     }
   };
   try {
     if (frame.contentDocument && frame.contentDocument.readyState === 'complete') {
       requestAnimationFrame(() => requestAnimationFrame(run));
     } else {
-      frame.addEventListener('load', () => requestAnimationFrame(run), { once: true });
+      let done = false;
+      const fire = () => { if (done) return; done = true; requestAnimationFrame(run); };
+      frame.addEventListener('load', fire, { once: true });
+      setTimeout(fire, 700);
     }
   } catch {
-    toast('Use Open Print Tab or Save HTML to print.', 'err');
+    openPrintTab();
   }
 }
 
 function openPrintTab() {
   if (!printPreviewState) return;
   try {
-    const blob = new Blob([printPreviewState.html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
+    const url = printPreviewState.pdfUrl || printPreviewState.blobUrl;
+    if (!url) return savePrintHTML();
     const win = window.open(url, '_blank', 'noopener');
     if (!win) {
-      downloadBlob(printPreviewState.html, printPreviewState.filename, 'text/html;charset=utf-8');
-      toast('Pop-up blocked — saved printable HTML file. Open it in Chrome and press Ctrl+P.', 'warn');
+      savePrintHTML();
+      toast('Pop-up blocked — saved file to Downloads. Open and press Ctrl+P.', 'warn');
     } else {
-      toast('Opened clean print tab. Press Ctrl+P (or Ctrl+Shift+P for System Print Dialog).', 'ok');
+      toast(printPreviewState.pdfUrl ? 'Opened exact-size PDF. Click Print (Ctrl+P).' : 'Opened print tab. Press Ctrl+P.', 'ok');
     }
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
   } catch {
-    downloadBlob(printPreviewState.html, printPreviewState.filename, 'text/html;charset=utf-8');
-    toast('Saved printable HTML file. Open it in Chrome and press Ctrl+P.', 'info');
+    savePrintHTML();
   }
 }
 
 function savePrintHTML() {
   if (!printPreviewState) return;
+  if (printPreviewState.pdfBlob) {
+    const a = document.createElement('a');
+    const url = URL.createObjectURL(printPreviewState.pdfBlob);
+    a.href = url; a.download = printPreviewState.filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    toast('Saved ' + printPreviewState.filename + '. Open in Edge/Chrome/Acrobat and press Ctrl+P.', 'ok');
+    return;
+  }
   downloadBlob(printPreviewState.html, printPreviewState.filename, 'text/html;charset=utf-8');
   toast('Saved ' + printPreviewState.filename + '. Open in Chrome/Edge and press Ctrl+P.', 'ok');
 }
@@ -3589,20 +4031,19 @@ function printDoc(srcId) {
 function printLabel() {
   const cur = curTag();
   if (!cur) return toast('Select a tag first.', 'err');
-  const w = LW(), h = LH();
-  updateLabelCssVars();
-  const tmp = document.createElement('div');
-  tmp.innerHTML = labelHTML(cur);
-  const bcWmm = +(w * 0.34).toFixed(2);
-  const bcHmm = +(h * 0.62).toFixed(2);
-  tmp.querySelectorAll('svg.bc').forEach(el => renderCode128SVG(el, el.dataset.c || '', 22, bcWmm, bcHmm));
-  openPrintPreview({
-    title: `Barcode Label ${cur.code} (${w} × ${h} mm)`,
-    filename: `SRI_MBS_Label_${cur.code}_${w}x${h}mm.html`,
-    mode: 'label',
-    bodyHTML: tmp.innerHTML,
-    w, h
-  });
+  openLabelPrintPreview([cur]);
+}
+
+function printSingleTag(code) {
+  const s = D.stock.find(x => x.tg && x.code === code);
+  if (!s) return toast('Tag not found.', 'err');
+  openLabelPrintPreview([s]);
+}
+
+function printSelectedTags() {
+  const list = D.stock.filter(x => x.tg && selTags.has(x.code));
+  if (!list.length) return toast('Select one or more tags using the checkboxes first.', 'err');
+  openLabelPrintPreview(list);
 }
 
 window.addEventListener('afterprint', () => {
@@ -3685,6 +4126,9 @@ document.addEventListener('click', ev => {
     }
     case 'print-doc': printDoc(btn.dataset.src); break;
     case 'print-label': printLabel(); break;
+    case 'print-single-tag': printSingleTag(btn.dataset.code); break;
+    case 'print-sel-tags': printSelectedTags(); break;
+    case 'clear-tag-sel': selTags.clear(); render(); break;
     case 'save-sett': saveSett(); break;
     case 'add-email': addInvitedEmail(); break;
     case 'rm-email': removeInvitedEmail(btn.dataset.email); break;
@@ -3777,6 +4221,17 @@ document.addEventListener('change', ev => {
     case 'pick-rdate': rdate = el.value; render(); break;
     case 'pick-rmonth': rmonth = el.value; render(); break;
     case 'pick-tdate': tdate = el.value; render(); break;
+    case 'toggle-tag-sel': {
+      const c = el.dataset.code;
+      if (el.checked) selTags.add(c); else selTags.delete(c);
+      render(); break;
+    }
+    case 'toggle-all-tags': {
+      const d = tdate || today(), L = tagsOn(d);
+      if (el.checked) L.forEach(s => selTags.add(s.code));
+      else L.forEach(s => selTags.delete(s.code));
+      render(); break;
+    }
     case 'change-user-role': handleChangeUserRole(el.dataset.user, el.value); break;
     case 'restore-file': {
       if (!canResetData()) { el.value = ''; return toast('Only the Owner on their Google PC can import backups.', 'err'); }
