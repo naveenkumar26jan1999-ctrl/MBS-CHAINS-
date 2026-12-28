@@ -31,12 +31,12 @@ function readPublicConfig() {
 
 const CSP = [
   "default-src 'none'",
-  "script-src 'self'",
+  "script-src 'self' https://apis.google.com https://www.gstatic.com",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: https://*.googleusercontent.com",
-  "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.google.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.firebaseapp.com",
-  "frame-src 'self' blob: https://*.firebaseapp.com https://accounts.google.com",
-  "child-src 'self' blob: https://*.firebaseapp.com https://accounts.google.com",
+  "img-src 'self' data: blob: https://*.googleusercontent.com",
+  "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.google.com https://*.gstatic.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com https://*.firebaseapp.com",
+  "frame-src 'self' blob: https://*.firebaseapp.com https://accounts.google.com https://apis.google.com https://www.google.com",
+  "child-src 'self' blob: https://*.firebaseapp.com https://accounts.google.com https://apis.google.com https://www.google.com",
   "font-src 'self' data:",
   "object-src 'none'",
   "base-uri 'none'",
@@ -96,12 +96,12 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (p === '/assets/firebase-bundle.js') {
+  if (p === '/assets/firebase-bundle.js' || p === '/public/firebase-bundle.js') {
     sendFile(res, BUNDLE_PATH, 'application/javascript; charset=utf-8', 'public, max-age=3600');
     return;
   }
 
-  if (p === '/assets/app.js') {
+  if (p === '/assets/app.js' || p === '/public/app.js') {
     sendFile(res, path.join(ROOT, 'public', 'app.js'), 'application/javascript; charset=utf-8', 'no-cache');
     return;
   }

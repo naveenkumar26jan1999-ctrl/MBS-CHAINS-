@@ -1157,7 +1157,7 @@ function renderHeader() {
         <span class="rate-dot"></span><span>${rs(SET().rate)}/g</span><span class="mut">· HM ₹${SET().hm}</span>
       </button>
       <span id="savePill" class="save-pill ${syncState === 'saving' ? 'saving' : syncState === 'error' ? 'err' : ''}" title="${esc(syncErrMsg || 'Live multi-device sync active')}"><span class="sync-dot"></span><span>${esc(savePillLabel())}</span></span>
-      <span class="user-chip" title="${esc(me.email)}"><span>${esc((me.email || me.id).split('@')[0])}</span><span class="role-tag ${true ? '' : 'staff'}">${true ? 'owner' : 'shared'}</span></span>
+      <span class="user-chip" title="${esc(me.email)}"><span>${esc((me.email || me.id).split('@')[0])}</span><span class="role-tag ${isOwner() ? '' : 'staff'}">${isOwner() ? 'owner' : 'shared'}</span></span>
       <button type="button" class="icon-btn" data-action="toggle-theme" title="Toggle light/dark theme" aria-label="Toggle theme">${isDark ? ICONS.sun : ICONS.moon}</button>
       <button type="button" class="icon-btn" data-action="sign-out" title="Sign out">${ICONS.lock}<span class="v-txt">Sign Out</span></button>
     </div>

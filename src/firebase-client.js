@@ -77,7 +77,7 @@ async function init() {
     window.location.replace(standaloneUrl.toString());
     return { redirected: true };
   }
-  const resp = await fetch('/firebase-config.json', { cache: 'no-store' });
+  const resp = await fetch('./firebase-config.json', { cache: 'no-store' });
   if (!resp.ok) throw new Error('Could not load cloud configuration.');
   configData = await resp.json();
   if (!configData || !configData.apiKey || !configData.projectId || !configData.firestoreDatabaseId) {
@@ -114,6 +114,7 @@ async function signInWithGoogle() {
     return { ok: true, user: cred.user };
   } catch (err) {
     const code = err && err.code ? err.code : '';
+    console.error('Firebase Auth Error:', code, err && err.message ? err.message : err);
     const needsNewTab = isEmbeddedFrame() ||
       code === 'auth/popup-blocked' ||
       code === 'auth/popup-closed-by-user' ||
