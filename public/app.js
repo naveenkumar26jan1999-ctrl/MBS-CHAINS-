@@ -68,7 +68,7 @@ function code128Modules(text) {
   if (codes.length === 1) return null;
   codes.push(sum % 103); // Check digit
   codes.push(106);       // Stop pattern
-  const quiet = 8;
+  const quiet = 6;
   let x = quiet;
   const rects = [];
   for (const c of codes) {
@@ -113,6 +113,272 @@ function renderCode128SVG(svgEl, text, barHeight, targetWmm, targetHmm) {
   }
 }
 
+
+/* ---------- Offline ISO/IEC 18004 QR Code Encoder (V1-V3, Byte Mode, ECC Q/M) ---------- */
+const QR_GF_EXP = new Uint8Array(512);
+const QR_GF_LOG = new Uint8Array(256);
+(() => {
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    QR_GF_EXP[i] = x;
+    QR_GF_LOG[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11D;
+  }
+  for (let i = 255; i < 512; i++) QR_GF_EXP[i] = QR_GF_EXP[i - 255];
+})();
+function qrGfMul(a, b) { return (a === 0 || b === 0) ? 0 : QR_GF_EXP[QR_GF_LOG[a] + QR_GF_LOG[b]]; }
+function qrRsPoly(ecLen) {
+  let poly = [1];
+  for (let i = 0; i < ecLen; i++) {
+    const next = new Array(poly.length + 1).fill(0);
+    const root = QR_GF_EXP[i];
+    for (let j = 0; j < poly.length; j++) {
+      next[j] ^= poly[j];
+      next[j + 1] ^= qrGfMul(poly[j], root);
+    }
+    poly = next;
+  }
+  return poly;
+}
+function qrRsEncode(dataBytes, ecLen) {
+  const gen = qrRsPoly(ecLen);
+  const res = new Uint8Array(ecLen);
+  for (let i = 0; i < dataBytes.length; i++) {
+    const factor = dataBytes[i] ^ res[0];
+    for (let j = 0; j < ecLen - 1; j++) res[j] = res[j + 1];
+    res[ecLen - 1] = 0;
+    if (factor !== 0) {
+      for (let j = 0; j < ecLen; j++) res[j] ^= qrGfMul(gen[j + 1], factor);
+    }
+  }
+  return res;
+}
+// [version, size, dataCodewords, ecCodewords, maxByteLen, eccLevelBits(M=0,Q=3), alignCenter]
+const QR_SPECS = [
+  { v: 1, sz: 21, dc: 13, ec: 13, maxB: 11, eccBits: 3, align: 0 },  // V1-Q (25% recovery, best for tiny gold tags!)
+  { v: 1, sz: 21, dc: 16, ec: 10, maxB: 14, eccBits: 0, align: 0 },  // V1-M
+  { v: 2, sz: 25, dc: 28, ec: 16, maxB: 26, eccBits: 0, align: 18 }, // V2-M
+  { v: 3, sz: 29, dc: 44, ec: 26, maxB: 42, eccBits: 0, align: 22 }  // V3-M
+];
+function qrFormatBits(eccBits, mask) {
+  const data = (eccBits << 3) | mask;
+  let d = data << 10;
+  for (let i = 14; i >= 10; i--) {
+    if (d & (1 << i)) d ^= 0x537 << (i - 10);
+  }
+  return ((data << 10) | d) ^ 0x5412;
+}
+function qrMaskBit(mask, r, c) {
+  switch (mask) {
+    case 0: return (r + c) % 2 === 0;
+    case 1: return r % 2 === 0;
+    case 2: return c % 3 === 0;
+    case 3: return (r + c) % 3 === 0;
+    case 4: return (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0;
+    case 5: return ((r * c) % 2) + ((r * c) % 3) === 0;
+    case 6: return (((r * c) % 2) + ((r * c) % 3)) % 2 === 0;
+    case 7: return (((r + c) % 2) + ((r * c) % 3)) % 2 === 0;
+    default: return false;
+  }
+}
+function qrPenalty(grid, sz) {
+  let pen = 0;
+  for (let r = 0; r < sz; r++) {
+    let run = 1;
+    for (let c = 1; c < sz; c++) {
+      if (grid[r][c] === grid[r][c - 1]) run++;
+      else { if (run >= 5) pen += run - 2; run = 1; }
+    }
+    if (run >= 5) pen += run - 2;
+  }
+  for (let c = 0; c < sz; c++) {
+    let run = 1;
+    for (let r = 1; r < sz; r++) {
+      if (grid[r][c] === grid[r - 1][c]) run++;
+      else { if (run >= 5) pen += run - 2; run = 1; }
+    }
+    if (run >= 5) pen += run - 2;
+  }
+  for (let r = 0; r < sz - 1; r++) {
+    for (let c = 0; c < sz - 1; c++) {
+      const v = grid[r][c];
+      if (v === grid[r][c + 1] && v === grid[r + 1][c] && v === grid[r + 1][c + 1]) pen += 3;
+    }
+  }
+  return pen;
+}
+function qrEncode(text) {
+  const raw = new TextEncoder().encode(String(text || ''));
+  const spec = QR_SPECS.find(s => raw.length <= s.maxB);
+  if (!spec || raw.length === 0) return null;
+  const bits = [];
+  const pushBits = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1); };
+  pushBits(0b0100, 4); // Byte mode
+  pushBits(raw.length, 8);
+  for (let i = 0; i < raw.length; i++) pushBits(raw[i], 8);
+  const maxBits = spec.dc * 8;
+  const term = Math.min(4, maxBits - bits.length);
+  for (let i = 0; i < term; i++) bits.push(0);
+  while (bits.length % 8 !== 0) bits.push(0);
+  const data = new Uint8Array(spec.dc);
+  for (let i = 0; i < bits.length / 8; i++) {
+    let b = 0;
+    for (let k = 0; k < 8; k++) b = (b << 1) | bits[i * 8 + k];
+    data[i] = b;
+  }
+  const pads = [0xEC, 0x11];
+  for (let i = bits.length / 8, pi = 0; i < spec.dc; i++, pi++) data[i] = pads[pi & 1];
+  const ec = qrRsEncode(data, spec.ec);
+  const stream = new Uint8Array(data.length + ec.length);
+  stream.set(data, 0);
+  stream.set(ec, data.length);
+
+  const sz = spec.sz;
+  const base = Array.from({ length: sz }, () => new Int8Array(sz).fill(-1)); // -1=free, 0/1=fixed
+  const isFunc = Array.from({ length: sz }, () => new Uint8Array(sz));
+  const setFunc = (r, c, val) => { base[r][c] = val; isFunc[r][c] = 1; };
+
+  const placeFinder = (tr, tc) => {
+    for (let dr = -1; dr <= 7; dr++) {
+      for (let dc = -1; dc <= 7; dc++) {
+        const r = tr + dr, c = tc + dc;
+        if (r < 0 || r >= sz || c < 0 || c >= sz) continue;
+        const inBox = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+        const onBorder = dr === 0 || dr === 6 || dc === 0 || dc === 6;
+        const inCore = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4;
+        setFunc(r, c, (inBox && (onBorder || inCore)) ? 1 : 0);
+      }
+    }
+  };
+  placeFinder(0, 0);
+  placeFinder(0, sz - 7);
+  placeFinder(sz - 7, 0);
+
+  if (spec.align > 0) {
+    const ar = spec.align, ac = spec.align;
+    for (let dr = -2; dr <= 2; dr++) {
+      for (let dc = -2; dc <= 2; dc++) {
+        const onB = Math.abs(dr) === 2 || Math.abs(dc) === 2;
+        const cen = dr === 0 && dc === 0;
+        setFunc(ar + dr, ac + dc, (onB || cen) ? 1 : 0);
+      }
+    }
+  }
+  for (let i = 8; i < sz - 8; i++) {
+    setFunc(6, i, (i % 2 === 0) ? 1 : 0);
+    setFunc(i, 6, (i % 2 === 0) ? 1 : 0);
+  }
+  setFunc(sz - 8, 8, 1); // Dark module
+
+  // Reserve format info cells
+  for (let i = 0; i <= 8; i++) {
+    if (i !== 6) {
+      if (!isFunc[8][i]) setFunc(8, i, 0);
+      if (!isFunc[i][8]) setFunc(i, 8, 0);
+    }
+  }
+  for (let i = 0; i < 8; i++) {
+    setFunc(8, sz - 1 - i, 0);
+    if (i < 7) setFunc(sz - 1 - i, 8, 0);
+  }
+
+  // Place data + ECC bits in standard zig-zag order
+  let bitIdx = 0;
+  const totalBits = stream.length * 8;
+  let upward = true;
+  for (let col = sz - 1; col >= 1; col -= 2) {
+    if (col === 6) col--;
+    for (let step = 0; step < sz; step++) {
+      const r = upward ? (sz - 1 - step) : step;
+      for (let dx = 0; dx < 2; dx++) {
+        const c = col - dx;
+        if (isFunc[r][c]) continue;
+        let bit = 0;
+        if (bitIdx < totalBits) {
+          bit = (stream[bitIdx >> 3] >> (7 - (bitIdx & 7))) & 1;
+          bitIdx++;
+        }
+        base[r][c] = bit;
+      }
+    }
+    upward = !upward;
+  }
+
+  // Evaluate all 8 masks and pick lowest penalty
+  let bestMask = 0, bestPen = Infinity, bestGrid = null;
+  for (let mask = 0; mask < 8; mask++) {
+    const g = base.map(row => new Int8Array(row));
+    for (let r = 0; r < sz; r++) {
+      for (let c = 0; c < sz; c++) {
+        if (!isFunc[r][c] && qrMaskBit(mask, r, c)) g[r][c] ^= 1;
+      }
+    }
+    const fmt = qrFormatBits(spec.eccBits, mask);
+    for (let i = 0; i < 15; i++) {
+      const bit = (fmt >> i) & 1;
+      // Copy 1 (top-left)
+      if (i < 6) g[i][8] = bit;
+      else if (i < 8) g[i + 1][8] = bit;
+      else g[8][14 - i] = bit;
+      // Copy 2 (bottom-left & top-right)
+      if (i < 8) g[8][sz - 1 - i] = bit;
+      else g[sz - 15 + i][8] = bit;
+    }
+    const p = qrPenalty(g, sz);
+    if (p < bestPen) { bestPen = p; bestMask = mask; bestGrid = g; }
+  }
+  return { size: sz, grid: bestGrid, version: spec.v, ecc: spec.eccBits === 3 ? 'Q' : 'M', mask: bestMask };
+}
+
+function renderQRSVG(svgEl, text) {
+  const qr = qrEncode(text);
+  if (!qr) return;
+  const qz = 2; // 2-module quiet zone in SVG viewBox
+  const total = qr.size + qz * 2;
+  const NS = 'http://www.w3.org/2000/svg';
+  while (svgEl.firstChild) svgEl.removeChild(svgEl.firstChild);
+  svgEl.setAttribute('viewBox', `0 0 ${total} ${total}`);
+  svgEl.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+  svgEl.setAttribute('shape-rendering', 'crispEdges');
+  svgEl.setAttribute('role', 'img');
+  svgEl.setAttribute('aria-label', 'QR code ' + String(text));
+  const bg = document.createElementNS(NS, 'rect');
+  bg.setAttribute('x', '0'); bg.setAttribute('y', '0');
+  bg.setAttribute('width', String(total)); bg.setAttribute('height', String(total));
+  bg.setAttribute('fill', '#ffffff');
+  svgEl.appendChild(bg);
+  let d = '';
+  for (let r = 0; r < qr.size; r++) {
+    for (let c = 0; c < qr.size; c++) {
+      if (qr.grid[r][c]) d += `M${c + qz},${r + qz}h1v1h-1z`;
+    }
+  }
+  const path = document.createElementNS(NS, 'path');
+  path.setAttribute('d', d);
+  path.setAttribute('fill', '#000000');
+  svgEl.appendChild(path);
+}
+
+const LABEL_PREFS_KEY = 'SMBS_LABEL_PREFS_V1';
+function getLabelPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem(LABEL_PREFS_KEY) || '{}');
+    return {
+      sym: p.sym === 'c128' ? 'c128' : 'qr',
+      rot180: !!p.rot180,
+      offX: Number.isFinite(+p.offX) ? Math.max(-25, Math.min(25, +p.offX)) : 0,
+      offY: Number.isFinite(+p.offY) ? Math.max(-25, Math.min(25, +p.offY)) : 0
+    };
+  } catch {
+    return { sym: 'qr', rot180: false, offX: 0, offY: 0 };
+  }
+}
+function saveLabelPrefs(patch) {
+  const next = { ...getLabelPrefs(), ...patch };
+  try { localStorage.setItem(LABEL_PREFS_KEY, JSON.stringify(next)); } catch {}
+  return next;
+}
 
 /* ---------- Utility & Formatting Helpers ---------- */
 const $ = s => document.querySelector(s);
@@ -2840,35 +3106,59 @@ function layoutWeightText(text, maxWpt, maxHpt) {
   return 3.8;
 }
 
+const TSC_DOT_MM = 25.4 / 203; // 0.12512 mm per thermal dot at 203 DPI
+
+function labelZoneLayout(wMm, sym) {
+  if (sym === 'c128' && wMm >= 62) {
+    // 2 exact dots/module (9.84 mil) needs 31.0 mm for TG00001 Code 128B (124 modules)
+    const wA = Math.min(wMm * 0.46, 32.6);
+    const wB = Math.min(wMm * 0.30, 21.0);
+    return { wA, wB, wT: Math.max(0, wMm - wA - wB) };
+  }
+  const wA = wMm * 0.357;
+  const wB = wMm * 0.357;
+  return { wA, wB, wT: Math.max(0, wMm - wA - wB) };
+}
+
 function labelHTML(s, wMm, hMm) {
   // Touch, profit, and dealer are NEVER printed on customer-facing barcode labels.
   const w = wMm || LW(), h = hMm || LH();
-  const wBpt = (w * 0.357 - 1.0) * MM_TO_PT;
+  const prefs = getLabelPrefs();
+  const zones = labelZoneLayout(w, prefs.sym);
+  const wBpt = (zones.wB - 1.0) * MM_TO_PT;
   const nameHpt = (h * 0.56 - 0.4) * MM_TO_PT;
   const wtHpt = (h * 0.40) * MM_TO_PT;
   const wtText = `${f3(s.aw)} g`;
   const nameFit = layoutLabelText(s.desc, wBpt, nameHpt);
   const wtPt = layoutWeightText(wtText, wBpt, wtHpt);
-  const codePt = Math.max(3.6, Math.min(5.4, h * 0.54));
+  const codePt = prefs.sym === 'qr' ? Math.max(4.4, Math.min(6.2, h * 0.58)) : Math.max(3.6, Math.min(5.0, h * 0.5));
   const linesHtml = nameFit.lines.map(ln => `<div>${esc(ln)}</div>`).join('');
+  const leftPct = (zones.wA / w * 100).toFixed(2);
+  const midPct = (zones.wB / w * 100).toFixed(2);
+  const tailPct = (zones.wT / w * 100).toFixed(2);
+  const leftInner = prefs.sym === 'qr'
+    ? `<svg class="qr-svg" data-c="${esc(s.code)}"></svg><div class="lc" style="font-size:${codePt.toFixed(1)}pt">${esc(s.code)}</div>`
+    : `<svg class="bc" data-c="${esc(s.code)}"></svg><div class="lc" style="font-size:${codePt.toFixed(1)}pt">${esc(s.code)}</div>`;
   return `<div class="lbl" style="width:${w}mm;height:${h}mm">
-    <div class="hA"><svg class="bc" data-c="${esc(s.code)}"></svg><div class="lc" style="font-size:${codePt.toFixed(1)}pt">${esc(s.code)}</div></div>
-    <div class="hB"><div class="ln" style="font-size:${nameFit.fontPt.toFixed(1)}pt;line-height:1.08">${linesHtml}</div><div class="lw" style="font-size:${wtPt.toFixed(1)}pt">${esc(wtText)}</div></div>
-    <div class="hT"></div>
+    <div class="hA${prefs.sym === 'qr' ? ' is-qr' : ''}" style="width:${leftPct}%">${leftInner}</div>
+    <div class="hB" style="width:${midPct}%"><div class="ln" style="font-size:${nameFit.fontPt.toFixed(1)}pt;line-height:1.08">${linesHtml}</div><div class="lw" style="font-size:${wtPt.toFixed(1)}pt">${esc(wtText)}</div></div>
+    <div class="hT" style="width:${tailPct}%"></div>
   </div>`;
 }
 
 function drawBarcodes(scope) {
   const root = scope || document;
   root.querySelectorAll('svg.bc').forEach(el => renderCode128SVG(el, el.dataset.c || '', 24));
+  root.querySelectorAll('svg.qr-svg').forEach(el => renderQRSVG(el, el.dataset.c || ''));
 }
 
 function pdfEscapeStr(str) {
   return String(str || '').replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
 }
 
-function renderLabelToJpegBytes(s, wMm, hMm) {
-  const dpi = 300;
+function renderLabelToJpegBytes(s, wMm, hMm, prefs) {
+  const p = prefs || getLabelPrefs();
+  const dpi = 203; // exact native TSC TTP-244 Pro thermal head resolution (8 dots/mm)
   const pxW = Math.max(120, Math.round((wMm / 25.4) * dpi));
   const pxH = Math.max(60, Math.round((hMm / 25.4) * dpi));
   const canvas = document.createElement('canvas');
@@ -2878,30 +3168,60 @@ function renderLabelToJpegBytes(s, wMm, hMm) {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, pxW, pxH);
   ctx.fillStyle = '#000000';
+  ctx.imageSmoothingEnabled = false;
 
   const pxPerMm = dpi / 25.4;
   const pxPerPt = dpi / 72;
-  const wA = pxW * 0.357;
-  const wB = pxW * 0.357;
+  ctx.save();
+  if (p.rot180) {
+    ctx.translate(pxW, pxH);
+    ctx.rotate(Math.PI);
+  }
+  ctx.translate(p.offX * pxPerMm, -p.offY * pxPerMm);
+
+  const zones = labelZoneLayout(wMm, p.sym);
+  const wA = zones.wA * pxPerMm;
+  const wB = zones.wB * pxPerMm;
   const xB = wA;
 
-  // Barcode in left panel
-  const enc = code128Modules(s.code);
-  if (enc) {
-    const padX = 0.8 * pxPerMm;
-    const availW = wA - 2 * padX;
-    const modW = availW / enc.totalW;
-    const barTop = 0.6 * pxPerMm;
-    const barH = pxH * 0.64;
-    for (const [rx, rw] of enc.rects) {
-      ctx.fillRect(padX + rx * modW, barTop, Math.max(1, rw * modW), barH);
+  if (p.sym === 'qr') {
+    const qr = qrEncode(s.code);
+    if (qr) {
+      const maxModPx = Math.floor((pxH - 12) / qr.size);
+      const modPx = Math.max(2, Math.min(4, maxModPx));
+      const qrPx = qr.size * modPx;
+      const ox = Math.round(1.0 * pxPerMm);
+      const oy = Math.round((pxH - qrPx) / 2);
+      for (let r = 0; r < qr.size; r++) {
+        for (let c = 0; c < qr.size; c++) {
+          if (qr.grid[r][c]) ctx.fillRect(ox + c * modPx, oy + r * modPx, modPx, modPx);
+        }
+      }
+      const txtX = ox + qrPx + 1.2 * pxPerMm;
+      const codePx = Math.max(9, Math.min(6.0, hMm * 0.56) * pxPerPt);
+      ctx.font = `700 ${codePx}px Arial, Helvetica, sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(s.code || ''), txtX, pxH / 2);
+    }
+  } else {
+    const enc = code128Modules(s.code);
+    if (enc) {
+      const modPx = (enc.totalW * 2 <= wA - 2) ? 2 : 1; // exact integer dot width!
+      const barW = enc.totalW * modPx;
+      const ox = Math.round((wA - barW) / 2);
+      const codePx = Math.max(8, Math.min(5.0, hMm * 0.48) * pxPerPt);
+      const barTop = Math.round(0.5 * pxPerMm);
+      const barH = Math.max(12, Math.round(pxH - codePx - 1.6 * pxPerMm));
+      for (const [rx, rw] of enc.rects) {
+        ctx.fillRect(ox + rx * modPx, barTop, rw * modPx, barH);
+      }
+      ctx.font = `700 ${codePx}px Arial, Helvetica, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(s.code || ''), wA / 2, pxH - codePx * 0.65);
     }
   }
-  const codePx = Math.max(9, Math.min(5.4, hMm * 0.54) * pxPerPt);
-  ctx.font = `700 ${codePx}px Arial, Helvetica, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(String(s.code || ''), wA / 2, pxH * 0.86);
 
   // Middle panel auto-fit (supports Tamil/Unicode via browser font engine)
   const padB = 0.6 * pxPerMm;
@@ -2926,22 +3246,24 @@ function renderLabelToJpegBytes(s, wMm, hMm) {
     chosenPx = 1.6 * pxPerPt;
   }
   ctx.font = `700 ${chosenPx}px Arial, "Nirmala UI", sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
   const lhPx = chosenPx * 1.12;
   const blockH = chosen.length * lhPx;
   const startY = nameTop + (nameH - blockH) / 2 + lhPx / 2;
   chosen.forEach((ln, idx) => ctx.fillText(ln, xB + wB / 2, startY + idx * lhPx));
 
-  // Weight line
   const wtText = `${f3(s.aw)} g`;
   let wtPx = Math.min(8.2, hMm * 0.36 * 2.83) * pxPerPt;
   ctx.font = `700 ${wtPx}px Arial, Helvetica, sans-serif`;
-  while (wtPx > 10 && ctx.measureText(wtText).width > innerW) {
+  while (wtPx > 8 && ctx.measureText(wtText).width > innerW) {
     wtPx -= 0.5;
     ctx.font = `700 ${wtPx}px Arial, Helvetica, sans-serif`;
   }
   ctx.fillText(wtText, xB + wB / 2, pxH * 0.78);
+  ctx.restore();
 
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.98);
+  const dataUrl = canvas.toDataURL('image/jpeg', 1.0);
   const b64 = dataUrl.split(',')[1] || '';
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
@@ -2949,13 +3271,14 @@ function renderLabelToJpegBytes(s, wMm, hMm) {
   return { bytes, pxW, pxH };
 }
 
-function buildLabelsPDF(tags, wMm, hMm) {
+function buildLabelsPDF(tags, wMm, hMm, prefsOverride) {
+  const prefs = prefsOverride || getLabelPrefs();
   const te = new TextEncoder();
   const Wpt = +(wMm * MM_TO_PT).toFixed(3);
   const Hpt = +(hMm * MM_TO_PT).toFixed(3);
   const parts = [];
   let offset = 0;
-  const offsets = [0]; // index 0 unused
+  const offsets = [0];
 
   const pushBytes = u8 => { parts.push(u8); offset += u8.length; };
   const pushStr = str => pushBytes(te.encode(str));
@@ -2973,10 +3296,8 @@ function buildLabelsPDF(tags, wMm, hMm) {
     pushStr('\nendstream\nendobj\n');
   };
 
-  // PDF Header with binary comment marker
   pushBytes(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x34, 0x0A, 0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]));
 
-  // Pre-allocate IDs: 1=Catalog, 2=Pages, 3=Helvetica-Bold Font
   let nextId = 4;
   const pageIds = [];
   const pagePlans = tags.map(t => {
@@ -2993,16 +3314,19 @@ function buildLabelsPDF(tags, wMm, hMm) {
   addStrObj(2, `<< /Type /Pages /Kids [${pageIds.map(id => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`);
   addStrObj(3, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
 
-  const wA = Wpt * 0.357;
-  const wB = Wpt * 0.357;
+  const zones = labelZoneLayout(wMm, prefs.sym);
+  const wA = zones.wA * MM_TO_PT;
+  const wB = zones.wB * MM_TO_PT;
   const xB = wA;
-  const padAmm = 0.7 * MM_TO_PT;
   const padBmm = 0.55 * MM_TO_PT;
+  const dotPt = TSC_DOT_MM * MM_TO_PT; // Exact 203-DPI thermal printer dot pitch!
+  const dxPt = +(prefs.offX * MM_TO_PT).toFixed(3);
+  const dyPt = +(prefs.offY * MM_TO_PT).toFixed(3);
 
   for (const plan of pagePlans) {
     const s = plan.tag;
     if (plan.useRaster) {
-      const img = renderLabelToJpegBytes(s, wMm, hMm);
+      const img = renderLabelToJpegBytes(s, wMm, hMm, prefs);
       addStreamObj(
         plan.imgId,
         `/Type /XObject /Subtype /Image /Width ${img.pxW} /Height ${img.pxH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`,
@@ -3016,28 +3340,71 @@ function buildLabelsPDF(tags, wMm, hMm) {
       );
     } else {
       const lines = [];
-      // Crisp white background covering full label
       lines.push(`1 1 1 rg 0 0 ${Wpt} ${Hpt} re f`);
       lines.push('0 0 0 rg');
-
-      // Left panel (hA): Vector Code 128B barcode + code string
-      const enc = code128Modules(s.code);
-      const codePt = Math.max(3.6, Math.min(5.2, hMm * 0.52));
-      const codeY = Math.max(1.2, Hpt * 0.08);
-      if (enc) {
-        const availW = wA - 2 * padAmm;
-        const modW = availW / enc.totalW;
-        const barBot = codeY + codePt * 1.05;
-        const barTop = Hpt - 1.2;
-        const barH = Math.max(6, barTop - barBot);
-        for (const [rx, rw] of enc.rects) {
-          lines.push(`${(padAmm + rx * modW).toFixed(3)} ${barBot.toFixed(3)} ${(rw * modW).toFixed(3)} ${barH.toFixed(3)} re f`);
-        }
+      lines.push('q');
+      if (prefs.rot180) {
+        // Flip entire label 180 degrees around its page center so upside-down thermal feeds print upright
+        lines.push(`-1 0 0 -1 ${Wpt} ${Hpt} cm`);
       }
-      const codeText = String(s.code || '');
-      const codeW = measureHBTextPt(codeText, codePt);
-      const codeX = Math.max(0.5, (wA - codeW) / 2);
-      lines.push(`BT /F1 ${codePt.toFixed(2)} Tf ${codeX.toFixed(3)} ${codeY.toFixed(3)} Td (${pdfEscapeStr(codeText)}) Tj ET`);
+      if (dxPt !== 0 || dyPt !== 0) {
+        lines.push(`1 0 0 1 ${dxPt} ${dyPt} cm`);
+      }
+
+      if (prefs.sym === 'qr') {
+        const qr = qrEncode(s.code);
+        if (qr) {
+          // Snap QR module size to exact integer 203-DPI thermal dots (3 dots = 14.76 mil for V1 on 10mm label!)
+          const maxDots = Math.floor((hMm - 1.6) / TSC_DOT_MM / qr.size);
+          const dotsPerMod = Math.max(2, Math.min(4, maxDots));
+          const modPt = dotsPerMod * dotPt;
+          const qrSizePt = qr.size * modPt;
+          const qx = 1.0 * MM_TO_PT;
+          const qy = (Hpt - qrSizePt) / 2;
+          for (let r = 0; r < qr.size; r++) {
+            // Draw contiguous horizontal runs to keep PDF tiny and crisp
+            let c = 0;
+            while (c < qr.size) {
+              if (!qr.grid[r][c]) { c++; continue; }
+              let cEnd = c + 1;
+              while (cEnd < qr.size && qr.grid[r][cEnd]) cEnd++;
+              const rx = qx + c * modPt;
+              const ry = qy + (qr.size - 1 - r) * modPt;
+              lines.push(`${rx.toFixed(3)} ${ry.toFixed(3)} ${((cEnd - c) * modPt).toFixed(3)} ${modPt.toFixed(3)} re f`);
+              c = cEnd;
+            }
+          }
+          const codeText = String(s.code || '');
+          const codeAreaX = qx + qrSizePt + 1.2 * MM_TO_PT;
+          const codeAreaW = Math.max(10, wA - codeAreaX - 0.5 * MM_TO_PT);
+          let codePt = Math.min(6.0, hMm * 0.56);
+          while (codePt > 3.6 && measureHBTextPt(codeText, codePt) > codeAreaW) codePt = +(codePt - 0.2).toFixed(2);
+          const codeY = (Hpt - codePt * 0.72) / 2;
+          lines.push(`BT /F1 ${codePt.toFixed(2)} Tf ${codeAreaX.toFixed(3)} ${codeY.toFixed(3)} Td (${pdfEscapeStr(codeText)}) Tj ET`);
+        }
+      } else {
+        // 1D Code 128B snapped strictly to integer 203-DPI thermal dots (prevents 1.48-dot distortion!)
+        const enc = code128Modules(s.code);
+        const codePt = Math.max(3.6, Math.min(4.8, hMm * 0.48));
+        const codeY = Math.max(1.2, Hpt * 0.06);
+        if (enc) {
+          const maxModPt = (wA - 0.8 * MM_TO_PT) / enc.totalW;
+          const dotsPerMod = Math.floor(maxModPt / dotPt) >= 2 ? 2 : 1; // 2 dots = 9.84 mil, 1 dot = 4.92 mil
+          const modPt = dotsPerMod * dotPt;
+          const totalBarPt = enc.totalW * modPt;
+          const startX = Math.max(0.4 * MM_TO_PT, (wA - totalBarPt) / 2);
+          const barBot = codeY + codePt + 1.8; // clean breathing gap so text never overlaps bars
+          const barTop = Hpt - 1.2;
+          const barH = Math.max(6, barTop - barBot);
+          for (const [rx, rw] of enc.rects) {
+            lines.push(`${(startX + rx * modPt).toFixed(3)} ${barBot.toFixed(3)} ${(rw * modPt).toFixed(3)} ${barH.toFixed(3)} re f`);
+          }
+        }
+        const codeText = String(s.code || '');
+        const codeW = measureHBTextPt(codeText, codePt);
+        const codeX = Math.max(0.5, (wA - codeW) / 2);
+        lines.push(`BT /F1 ${codePt.toFixed(2)} Tf ${codeX.toFixed(3)} ${codeY.toFixed(3)} Td (${pdfEscapeStr(codeText)}) Tj ET`);
+      }
 
       // Middle panel (hB): Auto-fitted Piece Name + Weight (NO touch/profit/dealer!)
       const innerWB = wB - 2 * padBmm;
@@ -3046,9 +3413,9 @@ function buildLabelsPDF(tags, wMm, hMm) {
       const wtPt = layoutWeightText(wtText, innerWB, wtBoxH);
       const wtW = measureHBTextPt(wtText, wtPt);
       const wtX = xB + (wB - wtW) / 2;
-      const wtY = Math.max(1.6, Hpt * 0.13);
+      const wtY = Math.max(1.5, Hpt * 0.13);
 
-      const nameBot = wtY + wtPt * 0.95;
+      const nameBot = wtY + wtPt * 0.98;
       const nameTop = Hpt - 1.0;
       const nameBoxH = Math.max(4, nameTop - nameBot);
       const nameFit = layoutLabelText(s.desc, innerWB, nameBoxH);
@@ -3061,6 +3428,7 @@ function buildLabelsPDF(tags, wMm, hMm) {
         lines.push(`BT /F1 ${nameFit.fontPt.toFixed(2)} Tf ${lx.toFixed(3)} ${ly.toFixed(3)} Td (${pdfEscapeStr(ln)}) Tj ET`);
       });
       lines.push(`BT /F1 ${wtPt.toFixed(2)} Tf ${wtX.toFixed(3)} ${wtY.toFixed(3)} Td (${pdfEscapeStr(wtText)}) Tj ET`);
+      lines.push('Q');
 
       addStreamObj(plan.contentId, '', te.encode(lines.join('\n') + '\n'));
       addStrObj(
@@ -3144,7 +3512,18 @@ function vTags() {
         <div><label class="fl" for="lbh">Height (mm)</label><input id="lbh" type="number" min="8" max="60" value="${h}"></div>
         <div><button type="button" class="btn btn-sec" data-action="set-lbl">Save Size</button></div>
       </div>
-      <details class="guide"><summary>TSC TTP-244 Pro printer setup help</summary><p>Labels now generate as exact-size <b>${w} × ${h} mm Vector PDFs</b> (1 page per label) so Edge &amp; Chrome preview never hangs on "0 sheets of paper". Choose <b>TSC TTP-244 Pro</b>, paper size <b>${w} × ${h} mm</b>, margins <b>None</b>, scale <b>100%</b>. Long piece names automatically shrink/wrap to fit without cutting off.</p></details>
+      <div class="print-opts-bar mt8">
+        <label>Code:
+          <select id="lblSym" data-change="lbl-pref">
+            <option value="qr"${getLabelPrefs().sym === 'qr' ? ' selected' : ''}>QR Code (2D · Best for Fingers WL15)</option>
+            <option value="c128"${getLabelPrefs().sym === 'c128' ? ' selected' : ''}>Code 128 (1D · 203 DPI)</option>
+          </select>
+        </label>
+        <label><input type="checkbox" id="lblRot180" data-change="lbl-pref"${getLabelPrefs().rot180 ? ' checked' : ''}> Rotate 180° (Flip)</label>
+        <label>Shift X (mm) <input type="number" id="lblOffX" step="0.5" min="-25" max="25" value="${esc(getLabelPrefs().offX)}" data-change="lbl-pref"></label>
+        <label>Shift Y (mm) <input type="number" id="lblOffY" step="0.5" min="-25" max="25" value="${esc(getLabelPrefs().offY)}" data-change="lbl-pref"></label>
+      </div>
+      <details class="guide"><summary>TSC TTP-244 Pro, Fingers WL15 &amp; Chrome help</summary><p><b>1. Scan issue (Fingers 2D WL15):</b> Use <b>QR Code (2D)</b> (default) — it prints at <b>14.8 mil</b> (3× exact 203-DPI dots), well above WL15's 10 mil 2D spec and scans from any angle! Both QR and Code 128 snap to exact integer 203-DPI dots.<br><b>2. Upside-down / shifted label:</b> Turn on <b>Rotate 180°</b> if printing upside down, and nudge <b>Shift X / Y (mm)</b> if the barcode shifts off the sticker edge.<br><b>3. Printer missing in Chrome (shows in Edge):</b> Websites cannot control Chrome's printer list. In Chrome press <b>Ctrl+Shift+P</b> (System Print Dialog), or click <b>Save PDF</b> and print from Edge. Also check Windows Settings → Printers &amp; scanners → <b>TSC TTP-244 Pro</b> is <b>Ready</b> (remove stale "(Copy 1)" duplicates) and restart Chrome.</p></details>
     </div>
   </div>
   ${edit}
@@ -3879,9 +4258,11 @@ function openLabelPrintPreview(tags) {
 
   printPreviewState = { title, filename: pdfFilename, mode: 'label', html, blobUrl, pdfBlob, pdfUrl, w, h, count };
 
+  const prefs = getLabelPrefs();
+  printPreviewState.tags = tags;
   const cardsHtml = tags.map((t, idx) => `<div class="lbl-preview-card">
-    <div class="lbl-preview-meta">Label ${idx + 1} of ${count} · <span class="mono">${esc(t.code)}</span> · ${esc(f3(t.aw))} g</div>
-    ${labelHTML(t, w, h)}
+    <div class="lbl-preview-meta">Label ${idx + 1} of ${count} · <span class="mono">${esc(t.code)}</span> · ${esc(f3(t.aw))} g${prefs.rot180 ? ' · <span class="badge badge-gold">PDF 180° Flipped</span>' : ''}${(prefs.offX || prefs.offY) ? ` · Offset (${prefs.offX}, ${prefs.offY}) mm` : ''}</div>
+    <div class="lbl-preview-stage">${labelHTML(t, w, h)}</div>
   </div>`).join('');
 
   const root = $('#printModalRoot');
@@ -3891,15 +4272,26 @@ function openLabelPrintPreview(tags) {
       <div class="print-modal-hd">
         <div>
           <h3 id="printModalTitle">${esc(title)}</h3>
-          <div class="mut small">Exact Vector PDF · ${count} page(s) · ${w} × ${h} mm · Margins: None · Scale: 100%</div>
+          <div class="mut small">${prefs.sym === 'qr' ? 'QR Code (2D · 14.8 mil)' : 'Code 128B (1D · 203 DPI)'} · ${count} page(s) · ${w} × ${h} mm · Scale: 100%</div>
         </div>
         <button type="button" class="btn btn-sec btn-sm" data-action="print-close">Close</button>
+      </div>
+      <div class="print-opts-bar">
+        <label>Code:
+          <select id="mLblSym" data-change="modal-lbl-pref">
+            <option value="qr"${prefs.sym === 'qr' ? ' selected' : ''}>QR Code (2D · WL15)</option>
+            <option value="c128"${prefs.sym === 'c128' ? ' selected' : ''}>Code 128 (1D)</option>
+          </select>
+        </label>
+        <label><input type="checkbox" id="mLblRot180" data-change="modal-lbl-pref"${prefs.rot180 ? ' checked' : ''}> Rotate 180° (Upside Down Fix)</label>
+        <label>Shift X <input type="number" id="mLblOffX" step="0.5" min="-25" max="25" value="${esc(prefs.offX)}" data-change="modal-lbl-pref"> mm</label>
+        <label>Shift Y <input type="number" id="mLblOffY" step="0.5" min="-25" max="25" value="${esc(prefs.offY)}" data-change="modal-lbl-pref"> mm</label>
       </div>
       <div class="print-frame-wrap">
         <div class="lbl-stack-wrap">${cardsHtml}</div>
       </div>
       ${pdfUrl ? `<iframe id="printFrame" class="print-pdf-hidden" src="${pdfUrl}" title="${esc(title)}"></iframe>` : `<iframe id="printFrame" class="print-pdf-hidden" src="${blobUrl}" title="${esc(title)}"></iframe>`}
-      <div class="print-tip">Click <b>Print Now</b> to print all ${count} label(s) directly as an exact ${w} × ${h} mm PDF (fixes Edge/Chrome "0 sheets of paper" spinning). If your printer driver still needs a viewer, click <b>Open PDF</b> or <b>Save PDF</b>.</div>
+      <div class="print-tip">Tip: On Edge/Chrome choose <b>Landscape</b> (for 70 × 10 mm), <b>Scale: 100%</b>, <b>Margins: None</b>. If printer is missing in Chrome, press <b>Ctrl+Shift+P</b> or use <b>Edge / Open PDF / Save PDF</b>.</div>
       <div class="modal-actions">
         <button type="button" class="btn btn-sec btn-sm" data-action="print-save-html">${ICONS.dl} Save PDF</button>
         <button type="button" class="btn btn-sec btn-sm" data-action="print-open-tab">Open PDF</button>
@@ -4221,6 +4613,26 @@ document.addEventListener('change', ev => {
     case 'pick-rdate': rdate = el.value; render(); break;
     case 'pick-rmonth': rmonth = el.value; render(); break;
     case 'pick-tdate': tdate = el.value; render(); break;
+    case 'lbl-pref': {
+      saveLabelPrefs({
+        sym: ($('#lblSym') ? $('#lblSym').value : 'qr'),
+        rot180: !!($('#lblRot180') && $('#lblRot180').checked),
+        offX: n($('#lblOffX') ? $('#lblOffX').value : 0),
+        offY: n($('#lblOffY') ? $('#lblOffY').value : 0)
+      });
+      render(); break;
+    }
+    case 'modal-lbl-pref': {
+      saveLabelPrefs({
+        sym: ($('#mLblSym') ? $('#mLblSym').value : 'qr'),
+        rot180: !!($('#mLblRot180') && $('#mLblRot180').checked),
+        offX: n($('#mLblOffX') ? $('#mLblOffX').value : 0),
+        offY: n($('#mLblOffY') ? $('#mLblOffY').value : 0)
+      });
+      const tags = printPreviewState && Array.isArray(printPreviewState.tags) ? printPreviewState.tags : [];
+      if (tags.length) openLabelPrintPreview(tags);
+      render(); break;
+    }
     case 'toggle-tag-sel': {
       const c = el.dataset.code;
       if (el.checked) selTags.add(c); else selTags.delete(c);
