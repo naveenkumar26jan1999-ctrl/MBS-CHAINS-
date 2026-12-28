@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kH7AAvtpvA/bvVq7nitXE9ibK6D1zDAtxuNWc0gCX5U='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-vcyqwFoYURMmOZv4iwRnkC90XUVmPD88xXw34H2EFWc='; style-src 'unsafe-inline'; img-src data:; frame-src 'self' blob:; child-src 'self' blob:; base-uri 'none'; form-action 'none';">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2313613c'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='Georgia,serif' font-size='18' font-weight='700' fill='%23e0b85a'%3EM%3C/text%3E%3C/svg%3E">
 <title>SRI MBS CHAINS — Gold Wholesale Ledger</title>
 <meta name="description" content="Offline-first, AES-256-GCM encrypted gold chain shop ledger: daily gold rate, pure gold billing, stock, pending accounts, barcode tags, and reports.">
 <style>
@@ -618,47 +619,88 @@ details.guide p{margin:8px 0 0;font-size:12.5px;color:var(--mut)}
 .lw{font-weight:700;font-size:8.2pt;line-height:1.1;font-variant-numeric:tabular-nums}
 .lc{font-size:5.6pt;line-height:1.1;margin-top:.2mm;letter-spacing:.03em}
 
-/* ---------- Dedicated Print Area ---------- */
+/* ---------- Save Pill & Print Preview Modal ---------- */
+.save-pill{
+  display:inline-flex;align-items:center;gap:4px;
+  font-size:11.5px;font-weight:600;padding:4px 9px;border-radius:999px;
+  background:var(--card-soft);border:1px solid var(--line);color:var(--pos);
+  white-space:nowrap;
+}
+.save-pill.saving{color:var(--warn)}
+.save-pill.err{background:var(--neg-soft);color:var(--neg);border-color:rgba(180,35,24,.35)}
+
+.print-modal-backdrop{z-index:120}
+.print-modal{
+  max-width:920px;width:min(920px,calc(100vw - 24px));
+  max-height:calc(100vh - 28px);
+  display:flex;flex-direction:column;gap:10px;
+  padding:16px;
+}
+.print-modal-hd{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.print-modal-hd h3{margin:0 0 2px}
+.print-frame-wrap{
+  flex:1;min-height:360px;height:62vh;
+  background:#e9ecea;border:1px solid var(--line-2);border-radius:10px;
+  overflow:auto;display:flex;justify-content:center;align-items:flex-start;padding:12px;
+}
+.print-iframe{
+  width:100%;height:100%;min-height:340px;border:0;background:#fff;
+  box-shadow:0 4px 16px rgba(0,0,0,.14);border-radius:4px;
+}
+.print-iframe.is-label{
+  width:min(520px,100%);height:140px;min-height:140px;margin:auto;
+}
+.print-tip{
+  font-size:12px;color:var(--ink-2);background:var(--gold-soft);
+  border:1px solid var(--gold-line);border-radius:8px;padding:8px 10px;
+}
+
+/* ---------- Dedicated Fallback Print Area (for direct Ctrl+P) ---------- */
 #printArea{display:none}
 @page{size:A4 portrait;margin:6mm}
-@page labelp{size:70mm 10mm;margin:0}
 @media print{
+  :root{color-scheme:light!important}
   html,body{background:#fff!important;color:#000!important;margin:0!important;padding:0!important;min-height:0!important;background-image:none!important}
   body::before{display:none!important}
   body>*:not(#printArea){display:none!important}
   #printArea{display:block!important;position:static!important;margin:0!important;padding:0!important;width:100%!important;background:#fff!important}
-  body.print-mode-label #printArea{page:labelp;width:var(--lw)!important;height:var(--lh)!important;overflow:hidden}
-  body.print-mode-label .lbl{border:0!important;box-shadow:none!important;margin:0!important;page-break-after:auto;break-after:auto}
+  body.print-mode-label #printArea{width:var(--lw)!important;height:var(--lh)!important;overflow:hidden}
+  body.print-mode-label .lbl{border:0!important;box-shadow:none!important;margin:0!important}
   body.print-mode-label .hT{background:#fff!important}
   body.print-mode-label .hB{border-left:0!important}
-  body.print-mode-doc .copy{width:198mm;min-height:136mm;height:138mm;padding:4mm}
-  body.print-mode-doc .card{box-shadow:none!important;border:1px solid #222!important;border-radius:0!important;margin-bottom:8px!important;break-inside:avoid}
-  body.print-mode-doc table,body.print-mode-doc td,body.print-mode-doc th{color:#000!important;border-color:#444!important;background:#fff!important}
+  body.print-mode-doc .copy{width:100%;min-height:130mm;height:auto;padding:4mm;break-inside:avoid;page-break-inside:avoid}
+  body.print-mode-doc .wrap{overflow:visible!important}
+  body.print-mode-doc thead{display:table-header-group}
+  body.print-mode-doc tr{break-inside:avoid;page-break-inside:avoid}
+  body.print-mode-doc .card{box-shadow:none!important;border:1px solid #222!important;border-radius:0!important;margin-bottom:8px!important;break-inside:auto}
+  body.print-mode-doc table,body.print-mode-doc td,body.print-mode-doc th{position:static!important;color:#000!important;border-color:#444!important;background:#fff!important}
   body.print-mode-doc .noprint{display:none!important}
-  body.print-mode-doc .pos,body.print-mode-doc .neg{color:#000!important}
+  body.print-mode-doc .pos,body.print-mode-doc .neg,body.print-mode-doc .mut,body.print-mode-doc .warn{color:#000!important}
 }
 
 @media (max-width:600px){
   .header-top{padding:8px 12px 6px}
   .bname{font-size:15px}
-  .rate-pill,.vault-pill{font-size:11px;padding:4px 8px}
+  .rate-pill,.vault-pill,.save-pill{font-size:11px;padding:4px 8px}
   .vault-pill .v-txt{display:none}
   main{padding:12px 10px 24px}
   .card{padding:13px}
   .row>*{min-width:100%}
   .kpi-val{font-size:18px}
+  .print-frame-wrap{height:50vh;min-height:240px;padding:6px}
 }
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{transition:none!important;animation:none!important}
 }
 
 </style>
-<style id="labelPageStyle">@page labelp { size: 70mm 10mm; margin: 0; }</style>
+<style id="labelPageStyle"></style>
 </head>
 <body>
 <header id="appHeader" class="app-header hidden"></header>
 <main id="main"></main>
 <div id="printArea" aria-hidden="true"></div>
+<div id="printModalRoot"></div>
 <div id="modalRoot"></div>
 <div id="toastBox" aria-live="polite" aria-atomic="true"></div>
 <script>
@@ -734,7 +776,7 @@ const C128_PATTERNS = [
   '114131','311141','411131','211412','211214','211232','2331112'
 ];
 
-function renderCode128SVG(svgEl, text, barHeight) {
+function renderCode128SVG(svgEl, text, barHeight, targetWmm, targetHmm) {
   const s = String(text || '');
   if (!s) return;
   const codes = [104]; // Start Code B
@@ -767,6 +809,11 @@ function renderCode128SVG(svgEl, text, barHeight) {
   while (svgEl.firstChild) svgEl.removeChild(svgEl.firstChild);
   svgEl.setAttribute('viewBox', `0 0 ${totalW} ${h}`);
   svgEl.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+  svgEl.setAttribute('shape-rendering', 'crispEdges');
+  if (targetWmm && targetHmm) {
+    svgEl.setAttribute('width', `${targetWmm}mm`);
+    svgEl.setAttribute('height', `${targetHmm}mm`);
+  }
   svgEl.setAttribute('role', 'img');
   svgEl.setAttribute('aria-label', 'Barcode ' + s);
   const bg = document.createElementNS(NS, 'rect');
@@ -1045,6 +1092,204 @@ function rlOk(k) { if (rlStore[k]) { delete rlStore[k]; saveRL(); } }
 function rlMsg(ms) { return 'Too many wrong tries. Try again in ' + Math.ceil(ms / 60000) + ' minute(s).'; }
 async function rlKeyFor(id) { return hasCrypto() ? 'u:' + (await sha256Hex(id.toLowerCase())).slice(0, 16) : 'u:' + id.toLowerCase(); }
 
+/* ---------- Dual-Layer Storage Engine (IndexedDB + LocalStorage Mirror) ---------- */
+const IDB_NAME = 'sri-mbs-chains-db';
+const IDB_STORE = 'kv';
+const IDB_VERSION = 1;
+
+function probeLocalStorage() {
+  try {
+    const k = '__smbs_probe__';
+    localStorage.setItem(k, '1');
+    localStorage.removeItem(k);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let lsAvailable = probeLocalStorage();
+let idbAvailable = !!(typeof indexedDB !== 'undefined' && indexedDB);
+let idbPromise = null;
+let storagePersisted = null;
+let storageUsageBytes = 0;
+let storageQuotaBytes = 0;
+let saveState = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
+let lastSavedAt = '';
+let storageRestoredNotice = '';
+let snapsCache = Array.isArray(safeReadLS(SNAPS_KEY)) ? safeReadLS(SNAPS_KEY) : [];
+
+function idbOpen() {
+  if (!idbAvailable) return Promise.resolve(null);
+  if (idbPromise) return idbPromise;
+  idbPromise = new Promise(resolve => {
+    try {
+      const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => { idbAvailable = false; resolve(null); };
+      req.onblocked = () => resolve(null);
+    } catch {
+      idbAvailable = false;
+      resolve(null);
+    }
+  });
+  return idbPromise;
+}
+
+async function idbGet(key) {
+  const db = await idbOpen();
+  if (!db) return undefined;
+  return new Promise(resolve => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(key);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(undefined);
+    } catch {
+      resolve(undefined);
+    }
+  });
+}
+
+async function idbSet(key, val) {
+  const db = await idbOpen();
+  if (!db) return false;
+  return new Promise(resolve => {
+    try {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(val, key);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+function storageEngineLabel() {
+  if (idbAvailable && lsAvailable) return 'IndexedDB + LocalStorage';
+  if (idbAvailable) return 'IndexedDB';
+  if (lsAvailable) return 'LocalStorage';
+  return 'Unavailable';
+}
+
+function readSnaps() {
+  const ls = safeReadLS(SNAPS_KEY);
+  if (Array.isArray(ls) && ls.length >= snapsCache.length) return ls;
+  return Array.isArray(snapsCache) ? snapsCache : [];
+}
+
+function savePillLabel() {
+  if (saveState === 'saving') return 'Saving…';
+  if (saveState === 'error') return 'Save error';
+  if (lastSavedAt) return 'Saved ' + lastSavedAt;
+  return 'Saved';
+}
+
+function updateSavePill() {
+  const el = document.getElementById('savePill');
+  if (!el) return;
+  el.textContent = savePillLabel();
+  el.title = storageEngineLabel();
+  el.className = 'save-pill' + (saveState === 'saving' ? ' saving' : saveState === 'error' ? ' err' : '');
+}
+
+async function refreshStorageEstimate() {
+  try {
+    if (navigator.storage && navigator.storage.persisted) {
+      storagePersisted = await navigator.storage.persisted();
+    }
+    if (navigator.storage && navigator.storage.estimate) {
+      const est = await navigator.storage.estimate();
+      storageUsageBytes = est.usage || 0;
+      storageQuotaBytes = est.quota || 0;
+    }
+  } catch {}
+}
+
+async function requestPersistStorage(silent) {
+  try {
+    if (!navigator.storage || !navigator.storage.persist) {
+      if (!silent) toast('This browser manages persistence automatically.', 'info');
+      return;
+    }
+    const granted = await navigator.storage.persist();
+    storagePersisted = granted;
+    await refreshStorageEstimate();
+    if (!silent) {
+      toast(granted ? 'Browser storage is now protected from auto-clearing.' : 'Browser kept best-effort storage. Keep regular vault backups.', granted ? 'ok' : 'info');
+      render();
+    }
+  } catch {
+    if (!silent) toast('Could not change browser persistence setting.', 'warn');
+  }
+}
+
+async function persistVaultNow(nextVault) {
+  let wroteLS = false;
+  if (lsAvailable) {
+    try {
+      safeWriteLS(VAULT_KEY, nextVault);
+      wroteLS = true;
+    } catch {
+      try { localStorage.removeItem(SNAPS_KEY); } catch {}
+      try {
+        safeWriteLS(VAULT_KEY, nextVault);
+        wroteLS = true;
+      } catch {}
+    }
+  }
+  const wroteIDB = idbAvailable ? await idbSet(VAULT_KEY, nextVault) : false;
+  if (wroteIDB || wroteLS) {
+    lastSavedAt = new Date().toTimeString().slice(0, 5);
+    saveState = 'saved';
+    storageError = '';
+    updateSavePill();
+    return true;
+  }
+  saveState = 'error';
+  storageError = 'Could not save data in this browser! Check Chrome site data settings or download a backup immediately.';
+  updateSavePill();
+  return false;
+}
+
+async function initStorage() {
+  const db = await idbOpen();
+  await refreshStorageEstimate();
+  if (!db) {
+    if (!lsAvailable && !me) render();
+    return;
+  }
+  try {
+    const idbVault = await idbGet(VAULT_KEY);
+    const idbSnaps = await idbGet(SNAPS_KEY);
+    if (Array.isArray(idbSnaps) && idbSnaps.length > snapsCache.length) {
+      snapsCache = idbSnaps;
+    }
+    const lsTime = vault && vault.updatedAt ? Date.parse(vault.updatedAt) : 0;
+    const idbTime = idbVault && idbVault.updatedAt ? Date.parse(idbVault.updatedAt) : 0;
+    if (idbVault && Array.isArray(idbVault.keys) && idbVault.dataCt && (!vault || idbTime > lsTime)) {
+      const wasMissing = !vault;
+      vault = idbVault;
+      if (lsAvailable) { try { safeWriteLS(VAULT_KEY, idbVault); } catch {} }
+      if (!me) {
+        storageRestoredNotice = wasMissing ? 'Vault automatically restored from IndexedDB backup storage.' : '';
+        const focusEl = document.activeElement;
+        const typing = focusEl && ['lu', 'lp', 'lp2'].includes(focusEl.id) && focusEl.value;
+        if (!typing) render();
+      }
+    } else if (vault && Array.isArray(vault.keys) && vault.dataCt && (!idbVault || lsTime > idbTime)) {
+      await idbSet(VAULT_KEY, vault);
+      if (snapsCache.length) await idbSet(SNAPS_KEY, snapsCache);
+    }
+  } catch {}
+}
+
 /* ---------- Application State ---------- */
 let vault = safeReadLS(VAULT_KEY); // { v, keys, dataIv, dataCt }
 let legacyData = !vault ? (safeReadLS(LEGACY_KEYS.v3) || safeReadLS(LEGACY_KEYS.v2)) : null;
@@ -1103,39 +1348,37 @@ const holderOpts = sel =>
 function queueSave(snapLabel) {
   if (!activeDek || !D || !vault) return Promise.resolve();
   const payloadSnapshot = JSON.parse(JSON.stringify(D));
+  saveState = 'saving';
+  updateSavePill();
   saveQueue = saveQueue.then(async () => {
     try {
       const enc = await encryptJson(payloadSnapshot, activeDek);
       if (snapLabel) {
-        let snaps = safeReadLS(SNAPS_KEY);
-        if (!Array.isArray(snaps)) snaps = [];
+        let snaps = readSnaps().slice();
         snaps.unshift({ at: new Date().toISOString().slice(0, 16).replace('T', ' '), by: me ? me.id : '-', label: clean(snapLabel, 60), iv: vault.dataIv, ct: vault.dataCt });
         snaps.length = Math.min(snaps.length, MAX_SNAPS);
-        try { safeWriteLS(SNAPS_KEY, snaps); } catch {
-          snaps.length = Math.min(snaps.length, 2);
-          try { safeWriteLS(SNAPS_KEY, snaps); } catch {}
+        snapsCache = snaps;
+        if (idbAvailable) await idbSet(SNAPS_KEY, snaps);
+        if (lsAvailable) {
+          try { safeWriteLS(SNAPS_KEY, snaps); } catch {
+            snaps = snaps.slice(0, 2);
+            try { safeWriteLS(SNAPS_KEY, snaps); } catch {}
+          }
         }
       }
       vault.dataIv = enc.iv;
       vault.dataCt = enc.ct;
       vault.updatedAt = new Date().toISOString();
-      try {
-        safeWriteLS(VAULT_KEY, vault);
-        storageError = '';
-      } catch {
-        // Free snapshot space and retry once
-        try { localStorage.removeItem(SNAPS_KEY); } catch {}
-        try {
-          safeWriteLS(VAULT_KEY, vault);
-          storageError = '';
-          toast('Storage is tight — old rollback snapshots cleared. Export a backup soon.', 'warn');
-        } catch {
-          storageError = 'Device storage is full! Download an encrypted backup right away so recent changes are not lost.';
-          toast(storageError, 'err');
-        }
+      const ok = await persistVaultNow(vault);
+      if (!ok) {
+        toast(storageError, 'err');
+      } else {
+        refreshStorageEstimate();
       }
     } catch {
+      saveState = 'error';
       storageError = 'Could not encrypt and save data. Please export a backup immediately.';
+      updateSavePill();
       toast(storageError, 'err');
     }
   });
@@ -1253,10 +1496,16 @@ function authHTML() {
   if (!hasCrypto()) {
     return `<div class="auth-shell"><div class="auth-card">
       <div class="auth-brand"><div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div><h2>SRI MBS CHAINS</h2><p>Encrypted Ledger</p></div>
-      <div class="alert alert-err">${ICONS.warn}<div>Web Crypto API is unavailable in this browser context. Open this file directly in Chrome/Edge/Safari, or serve it over HTTPS or localhost.</div></div>
+      <div class="alert alert-err">${ICONS.warn}<div>Web Crypto API is unavailable in this browser context. Open the HTTPS link (<b>naveenkumar26jan1999-ctrl.github.io/MBS-CHAINS-/</b>), <b>localhost</b>, or the local HTML file in Chrome/Edge/Safari.</div></div>
     </div></div>`;
   }
   const setup = !hasUsers();
+  const storageBlockedNote = (!lsAvailable && !idbAvailable)
+    ? `<div class="alert alert-err">${ICONS.warn}<div><b>Browser storage is blocked.</b> In Chrome, check Settings → Privacy and security → Site settings → On-device site data (allow saving data) and avoid restricted Guest/Incognito mode.</div></div>`
+    : '';
+  const restoredNote = storageRestoredNotice
+    ? `<div class="alert alert-ok">${ICONS.check}<div>${esc(storageRestoredNotice)}</div></div>`
+    : '';
   const legacyNote = (!vault && legacyData)
     ? `<div class="alert alert-warn">${ICONS.warn}<div>Existing ledger data found from the previous version. ${setup ? 'Create an owner login below to encrypt and migrate it into the new AES-256-GCM vault.' : 'Log in with your existing password to upgrade it to AES-256-GCM encryption.'}</div></div>`
     : '';
@@ -1266,7 +1515,9 @@ function authHTML() {
       <h2>SRI MBS CHAINS</h2>
       <p>Gold Chain Wholesale Ledger</p>
     </div>
-    <div class="vault-note">${ICONS.lock}<div><b>AES-256-GCM Local Vault.</b> Your customers, bills, balances, and audit logs are encrypted before saving on this device.</div></div>
+    <div class="vault-note">${ICONS.lock}<div><b>AES-256-GCM Local Vault.</b> Your customers, bills, balances, and audit logs are encrypted and saved in this browser (<b>${esc(storageEngineLabel())}</b>).</div></div>
+    ${storageBlockedNote}
+    ${restoredNote}
     ${legacyNote}
     ${setup ? `
       <form data-submit="setup-owner" autocomplete="off">
@@ -1317,13 +1568,16 @@ async function setupOwner() {
       keys: [{ id, role: 'owner', salt, iter: PBKDF2_ITER, hash: authHash, wrappedDek: wrapped.wrappedDek, wrapIv: wrapped.wrapIv, pwAt: today() }],
       dataIv: enc.iv, dataCt: enc.ct
     };
-    safeWriteLS(VAULT_KEY, vault);
+    const saved = await persistVaultNow(vault);
+    if (!saved) throw new Error('Browser storage is blocked or full');
     const wasLegacy = !!legacyData;
     if (wasLegacy) {
       Object.values(LEGACY_KEYS).forEach(k => { try { localStorage.removeItem(k); } catch {} });
       legacyData = null;
     }
     D = baseData; activeDek = dek; me = { id, role: 'owner' }; lastAct = Date.now();
+    storageRestoredNotice = '';
+    requestPersistStorage(true);
     audit(wasLegacy ? 'Vault created and legacy data encrypted' : 'Encrypted owner vault created', 'security');
     toast('Encrypted vault created. Welcome!', 'ok');
     render();
@@ -1365,11 +1619,13 @@ async function login() {
         keys: [{ id: lu.id, role: lu.role === 'owner' ? 'owner' : 'staff', salt, iter: PBKDF2_ITER, hash: authHash, wrappedDek: wrapped.wrappedDek, wrapIv: wrapped.wrapIv, pwAt: today() }],
         dataIv: enc.iv, dataCt: enc.ct
       };
-      safeWriteLS(VAULT_KEY, vault);
+      const saved = await persistVaultNow(vault);
+      if (!saved) throw new Error('Browser storage is blocked or full');
       const oldUserCount = legacyData.users.length;
       Object.values(LEGACY_KEYS).forEach(k => { try { localStorage.removeItem(k); } catch {} });
       legacyData = null;
       D = migrated; activeDek = dek; me = { id: vault.keys[0].id, role: vault.keys[0].role }; lastAct = Date.now();
+      requestPersistStorage(true);
       audit('Upgraded legacy storage to AES-256-GCM vault', 'security');
       toast(oldUserCount > 1 ? 'Vault encrypted! Please re-add other staff accounts in Security & Admin.' : 'Vault upgraded to AES-256-GCM encryption!', 'ok');
       render(); return;
@@ -1403,6 +1659,8 @@ async function login() {
     activeDek = dek;
     me = { id: entry.id, role: entry.role === 'owner' ? 'owner' : 'staff' };
     lastAct = Date.now();
+    storageRestoredNotice = '';
+    requestPersistStorage(true);
     audit('Unlocked vault (' + me.role + ')', 'auth');
     render();
   } catch (e) {
@@ -1448,6 +1706,7 @@ function renderHeader() {
         <span class="rate-dot"></span><span>${rs(SET().rate)}/g</span><span class="mut">· HM ₹${SET().hm}</span>
       </button>
       <span class="vault-pill" title="Data encrypted with AES-256-GCM">${ICONS.lock}<span class="v-txt">Encrypted</span></span>
+      <span id="savePill" class="save-pill ${saveState === 'saving' ? 'saving' : saveState === 'error' ? 'err' : ''}" title="${esc(storageEngineLabel())}">${esc(savePillLabel())}</span>
       <span class="user-chip"><span>${esc(me.id)}</span><span class="role-tag ${me.role === 'owner' ? '' : 'staff'}">${esc(me.role)}</span></span>
       <button type="button" class="icon-btn" data-action="toggle-theme" title="Toggle light/dark theme" aria-label="Toggle theme">${isDark ? ICONS.sun : ICONS.moon}</button>
       <button type="button" class="icon-btn" data-action="lock" title="Lock vault now">${ICONS.lock}<span class="v-txt">Lock</span></button>
@@ -2594,7 +2853,7 @@ function updateLabelCssVars() {
   document.documentElement.style.setProperty('--lw', w + 'mm');
   document.documentElement.style.setProperty('--lh', h + 'mm');
   const st = document.getElementById('labelPageStyle');
-  if (st) st.textContent = `@page labelp { size: ${w}mm ${h}mm; margin: 0; }`;
+  if (st) st.textContent = '';
 }
 function tagsOn(d) { return D.stock.filter(s => s.tg && (s.created || D.asOf) === d); }
 function curTag() { const L = tagsOn(tdate || today()); return L.find(x => x.code === lblCode) || L[L.length - 1] || null; }
@@ -2670,7 +2929,7 @@ function vTags() {
         <div><label class="fl" for="lbh">Height (mm)</label><input id="lbh" type="number" min="8" max="60" value="${h}"></div>
         <div><button type="button" class="btn btn-sec" data-action="set-lbl">Save Size</button></div>
       </div>
-      <details class="guide"><summary>TSC TTP-244 Pro printer setup help</summary><p>Choose <b>TSC TTP-244 Pro</b>, paper size <b>${w} × ${h} mm</b>, margins <b>None</b>, scale <b>100%</b> (no Fit to page). Touch, profit, and dealer are never printed on labels. If the printer is missing, verify power, USB cable, and roll, then check Windows Settings → Bluetooth &amp; devices → Printers &amp; scanners.</p></details>
+      <details class="guide"><summary>TSC TTP-244 Pro printer setup help</summary><p>Choose <b>TSC TTP-244 Pro</b>, paper size <b>${w} × ${h} mm</b>, margins <b>None</b>, scale <b>100%</b> (no Fit to page). Touch, profit, and dealer are never printed on labels. If Chrome Print Preview keeps spinning or the printer is missing, click <b>Open Print Tab</b> and press <b>Ctrl+Shift+P</b> (Windows System Print Dialog), and check power, USB cable, roll, and Windows Settings → Bluetooth &amp; devices → Printers &amp; scanners.</p></details>
     </div>
   </div>
   ${edit}
@@ -2878,7 +3137,16 @@ function selfTest() {
   ok('No negative hand pure', n(D.hand) >= 0 ? 1 : 0, 1);
   ok('Local vault uses AES-256-GCM', vault && vault.alg === 'AES-GCM' ? 1 : 0, 1);
   ok('Offline Code 128B encoder loaded', C128_PATTERNS.length, 107);
+  ok('Browser storage writable', lsAvailable || idbAvailable ? 1 : 0, 1);
   return T;
+}
+
+function fmtBytes(b) {
+  const v = n(b);
+  if (v <= 0) return '—';
+  if (v < 1024) return v + ' B';
+  if (v < 1048576) return (v / 1024).toFixed(1) + ' KB';
+  return (v / 1048576).toFixed(1) + ' MB';
 }
 
 function vHelp() {
@@ -2886,7 +3154,7 @@ function vHelp() {
   const passCount = T.filter(x => x[1]).length;
   const score = Math.round((passCount / T.length) * 100);
   const backupAgeDays = D.lastBackupAt ? Math.floor((Date.now() - Date.parse(D.lastBackupAt)) / 86400e3) : null;
-  const snaps = safeReadLS(SNAPS_KEY) || [];
+  const snaps = readSnaps();
   const snapRows = snaps.map((s, i) => `<tr><td>${esc(s.at || 'Snapshot ' + (i + 1))}</td><td>${esc(s.label || 'Saved state')}</td><td>${esc(s.by || '-')}</td><td class="num"><button type="button" class="btn btn-sec btn-sm" data-action="restore-snap" data-idx="${i}">Restore</button></td></tr>`).join('');
   const userRows = (vault && vault.keys ? vault.keys : []).map(u => `<tr>
     <td class="bold">${esc(u.id)}${u.id === me.id ? ' <span class="badge badge-gold">You</span>' : ''}</td>
@@ -2899,6 +3167,25 @@ function vHelp() {
   </tr>`).join('');
   const actList = (D.audit || []).filter(a => auditCat === 'all' || (a[3] || 'admin') === auditCat).slice(0, 60);
   const actRows = actList.map(a => `<tr><td class="mono small mut">${esc(a[0])}</td><td class="bold">${esc(a[1])}</td><td><span class="badge badge-mut">${esc(a[3] || 'admin')}</span></td><td>${esc(a[2])}</td></tr>`).join('');
+  const persistBadge = storagePersisted === true
+    ? '<span class="badge badge-pos">Protected</span>'
+    : storagePersisted === false
+      ? '<span class="badge badge-warn">Best-effort</span>'
+      : '<span class="badge badge-mut">Standard</span>';
+  const storageSummary = `<div class="card wrap mb12">
+    <div class="card-hd"><h2 class="card-title">${ICONS.lock}Data Storage Status</h2>${persistBadge}</div>
+    <table><tbody>
+      <tr><td>Active Engine</td><td class="num bold">${esc(storageEngineLabel())}</td></tr>
+      <tr><td>Browser Persistence</td><td class="num">${storagePersisted === true ? 'Protected from auto-clear' : 'May clear if disk is very low'}</td></tr>
+      <tr><td>Vault Updated</td><td class="num mono small">${esc(vault && vault.updatedAt ? vault.updatedAt.slice(0, 19).replace('T', ' ') + ' UTC' : (lastSavedAt || 'Not saved yet'))}</td></tr>
+      ${storageQuotaBytes > 0 ? `<tr><td>Browser Quota Used</td><td class="num">${fmtBytes(storageUsageBytes)} / ${fmtBytes(storageQuotaBytes)}</td></tr>` : ''}
+    </tbody></table>
+    <div class="flex mt8">
+      ${navigator.storage && navigator.storage.persist && storagePersisted !== true ? `<button type="button" class="btn btn-sec btn-sm" data-action="persist-storage">Protect Browser Storage</button>` : ''}
+      ${own ? `<button type="button" class="btn btn-sm" data-action="export-vault-file">${ICONS.dl} Quick Save Vault File</button>` : ''}
+    </div>
+    <div class="mut small mt8">Data is encrypted and automatically saved in <b>IndexedDB + LocalStorage</b> inside this browser. Always keep an extra copy on your PC/USB using <b>Quick Save Vault File</b> (same login password) so you can restore in another browser or computer.</div>
+  </div>`;
 
   const ownerOnly = `<div class="grid-2">
     <div class="card wrap">
@@ -2914,15 +3201,16 @@ function vHelp() {
     </div>
     <div class="card">
       <div class="card-hd"><h2 class="card-title">${ICONS.dl}Encrypted Backup &amp; Restore</h2>${backupAgeDays !== null ? `<span class="badge ${backupAgeDays > 7 ? 'badge-warn' : 'badge-pos'}">Last: ${backupAgeDays === 0 ? 'Today' : backupAgeDays + 'd ago'}</span>` : '<span class="badge badge-warn">Not backed up yet</span>'}</div>
-      <div class="mut small mb8">Recommended: export a passphrase-encrypted <b>.smbs.enc.json</b> file (AES-256-GCM, 250k PBKDF2). Plain JSON exports exclude user password hashes.</div>
+      <div class="mut small mb8">Save a portable <b>.smbs.vault.json</b> (uses your login password), a passphrase-encrypted <b>.smbs.enc.json</b> (AES-256-GCM, 250k PBKDF2), or plain JSON (credentials excluded).</div>
       <div class="flex mb12">
-        <button type="button" class="btn btn-sm" data-action="export-enc">${ICONS.lock} Download Encrypted Backup</button>
-        <button type="button" class="btn btn-sec btn-sm" data-action="export-plain">${ICONS.dl} Download Plain JSON</button>
+        <button type="button" class="btn btn-sm" data-action="export-vault-file">${ICONS.lock} Quick Save Vault File</button>
+        <button type="button" class="btn btn-sec btn-sm" data-action="export-enc">${ICONS.lock} Encrypted Backup (Passphrase)</button>
+        <button type="button" class="btn btn-sec btn-sm" data-action="export-plain">${ICONS.dl} Plain JSON</button>
       </div>
       <label class="fl" for="bkFile">Restore from Backup File</label>
       <input type="file" id="bkFile" accept=".json,.txt" data-change="restore-file">
       <label class="fl" for="rs">Or Paste Backup JSON</label>
-      <textarea id="rs" rows="3" placeholder="Paste encrypted or plain backup JSON here"></textarea>
+      <textarea id="rs" rows="3" placeholder="Paste vault, encrypted, or plain backup JSON here"></textarea>
       <button type="button" class="btn btn-sec btn-sm" data-action="restore-text">${ICONS.ul} Validate &amp; Restore</button>
       <div class="mt12" style="border-top:1px solid var(--line);padding-top:12px">
         <label class="fl" for="tmSel">Auto-Lock Inactivity Timeout</label>
@@ -2945,9 +3233,10 @@ function vHelp() {
     <div class="sec-score">${score}%<span>HEALTH</span></div>
     <div class="grow">
       <div class="bold">Client-Side Vault Protection Active</div>
-      <div class="mut small">AES-256-GCM encryption at rest · Per-user PBKDF2-SHA256 (250,000 iterations) · Strict CSP &amp; zero external scripts · Honest note: because this app runs offline without a server, lock unattended tabs and store encrypted backups externally.</div>
+      <div class="mut small">AES-256-GCM encryption at rest · Per-user PBKDF2-SHA256 (250,000 iterations) · Strict CSP &amp; zero external scripts · Stored locally in IndexedDB + LocalStorage.</div>
     </div>
   </div>
+  ${storageSummary}
   <div class="grid-2">
     <div class="card wrap"><div class="card-hd"><h2 class="card-title">${ICONS.check}Self-Test &amp; Integrity Checks</h2></div><table><tbody>${T.map(([a, p]) => `<tr><td>${esc(a)}</td><td class="num"><span class="badge ${p ? 'badge-pos' : 'badge-neg'}">${p ? 'PASS' : 'FAIL'}</span></td></tr>`).join('')}</tbody></table></div>
     <div class="card">
@@ -2963,14 +3252,20 @@ function vHelp() {
 
 /* ---------- User Management & Backup Actions ---------- */
 function persistVaultOrRollback(prevKeys) {
+  let wroteLS = false;
   try {
     safeWriteLS(VAULT_KEY, vault);
-    return true;
-  } catch {
-    vault.keys = prevKeys;
-    toast('Storage is full — could not save account change. Free space or download a backup.', 'err');
-    return false;
+    wroteLS = true;
+  } catch {}
+  if (idbAvailable) {
+    idbSet(VAULT_KEY, vault).then(ok => {
+      if (!ok && !wroteLS) toast('Could not save account change to IndexedDB.', 'err');
+    });
   }
+  if (wroteLS || idbAvailable) return true;
+  vault.keys = prevKeys;
+  toast('Storage is unavailable or full — could not save account change. Download a backup.', 'err');
+  return false;
 }
 
 async function addUser() {
@@ -3055,6 +3350,40 @@ function confirmRmUser(uid) {
   });
 }
 
+async function saveFileWithPicker(content, filename, mime) {
+  if (typeof window.showSaveFilePicker === 'function') {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: filename,
+        types: [{ description: 'JSON Backup', accept: { [mime]: ['.json'] } }]
+      });
+      const writable = await handle.createWritable();
+      await writable.write(content);
+      await writable.close();
+      return true;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return false;
+      // Fall back to standard download if picker isn't permitted
+    }
+  }
+  downloadBlob(content, filename, mime);
+  return true;
+}
+
+async function exportVaultFile() {
+  if (requireOwner('Only the owner can export backups.')) return;
+  if (!vault || !vault.dataCt || !vault.dataIv) return toast('Vault is not initialized yet.', 'err');
+  await saveQueue;
+  const bundle = { format: 'SMBS-VAULT-FILE', v: 1, exportedAt: new Date().toISOString(), vault };
+  const name = `SRI_MBS_CHAINS_vault_${today()}.smbs.vault.json`;
+  const ok = await saveFileWithPicker(JSON.stringify(bundle), name, 'application/json');
+  if (!ok) return;
+  D.lastBackupAt = new Date().toISOString();
+  audit('Exported encrypted portable vault file', 'security');
+  toast('Encrypted vault file saved (unlockable with your login password).', 'ok');
+  render();
+}
+
 function exportPlainBackup() {
   if (requireOwner('Only the owner can export backups.')) return;
   const clone = JSON.parse(JSON.stringify(D));
@@ -3090,6 +3419,32 @@ function handleBackupText(raw) {
   if (!raw || raw.length > MAX_BACKUP_BYTES) return toast('Backup file is empty or exceeds 5 MB limit.', 'err');
   let obj;
   try { obj = JSON.parse(raw); } catch { return toast('Invalid JSON backup file.', 'err'); }
+  if (obj && obj.format === 'SMBS-VAULT-FILE' && obj.vault && Array.isArray(obj.vault.keys) && obj.vault.dataCt && obj.vault.dataIv) {
+    openModal({
+      title: 'Restore Portable Vault File?',
+      body: `This encrypted vault file was saved on ${String(obj.exportedAt || '').slice(0, 10) || 'unknown date'}. Restoring will replace all current ledger data and logins on this device, then lock the vault so you can sign in with that file's password.`,
+      confirmText: 'Replace Vault & Lock', danger: true,
+      onConfirm: async () => {
+        if (requireOwner('Only the owner can restore backups.')) return;
+        const nextVault = obj.vault;
+        if (!nextVault.alg || nextVault.alg !== 'AES-GCM') {
+          setT('modalErr', 'Unsupported vault encryption format.');
+          return;
+        }
+        const ok = await persistVaultNow(nextVault);
+        if (!ok) {
+          setT('modalErr', 'Could not write vault to browser storage.');
+          return;
+        }
+        vault = nextVault;
+        closeModal();
+        toast('Vault restored! Please unlock with the restored vault password.', 'ok');
+        me = null; D = null; activeDek = null; dr = emptyDraft();
+        render();
+      }
+    });
+    return;
+  }
   if (obj && obj.format === 'SMBS-ENC-BACKUP' && obj.ct && obj.iv && obj.salt) {
     openModal({
       title: 'Decrypt Backup File',
@@ -3132,7 +3487,7 @@ function confirmApplyBackup(obj, sourceLabel) {
 
 function confirmRestoreSnap(idx) {
   if (requireOwner('Only the owner can restore snapshots.')) return;
-  const snaps = safeReadLS(SNAPS_KEY) || [];
+  const snaps = readSnaps();
   const s = snaps[idx]; if (!s) return toast('Snapshot not found.', 'err');
   openModal({
     title: `Restore Snapshot from ${s.at}?`,
@@ -3152,34 +3507,233 @@ function confirmRestoreSnap(idx) {
   });
 }
 
-/* ---------- Unified Print Router (Fixes blank-page printing bug) ---------- */
-function printDoc(srcId) {
-  const src = document.getElementById(srcId);
-  const pa = $('#printArea');
-  if (!src || !pa) return;
-  pa.innerHTML = '';
-  const clone = src.cloneNode(true);
-  clone.querySelectorAll('.noprint').forEach(el => el.remove());
-  pa.appendChild(clone);
-  document.body.classList.remove('print-mode-label');
-  document.body.classList.add('print-mode-doc');
-  window.print();
+/* ---------- Isolated Print Preview & Print Router (Chrome & Thermal Printer Safe) ---------- */
+let printPreviewState = null;
+
+function buildPrintDocument({ title, mode, bodyHTML, w, h }) {
+  const safeTitle = esc(title || 'SRI MBS CHAINS — Print');
+  let pageCSS = '@page { size: A4 portrait; margin: 8mm; }';
+  if (mode === 'invoice') pageCSS = '@page { size: A4 portrait; margin: 5mm; }';
+  if (mode === 'label') pageCSS = `@page { size: ${w}mm ${h}mm; margin: 0; }`;
+
+  const commonCSS = `
+    ${pageCSS}
+    :root { color-scheme: light; }
+    *, *::before, *::after { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    html, body { margin: 0; padding: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; }
+    .noprint { display: none !important; }
+    svg { shape-rendering: crispEdges; }
+  `;
+
+  const modeCSS = mode === 'label' ? `
+    html, body { width: ${w}mm; height: ${h}mm; overflow: hidden; }
+    .lbl { width: ${w}mm; height: ${h}mm; display: flex; flex-direction: row; margin: 0; padding: 0; overflow: hidden; background: #fff; color: #000; border: 0; }
+    .hA, .hB, .hT { height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 0.35mm; overflow: hidden; text-align: center; }
+    .hA { width: 35.7%; }
+    .hB { width: 35.7%; }
+    .hT { width: 28.6%; background: #fff; }
+    .hA svg { display: block; max-width: 96%; max-height: 66%; }
+    .ln { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; font-weight: 700; font-size: 7pt; line-height: 1.1; }
+    .lw { font-weight: 700; font-size: 8.2pt; line-height: 1.1; font-variant-numeric: tabular-nums; }
+    .lc { font-size: 5.5pt; line-height: 1.1; margin-top: 0.2mm; letter-spacing: 0.03em; }
+  ` : mode === 'invoice' ? `
+    body { font-size: 8.5pt; line-height: 1.3; }
+    .inv { width: 100%; max-width: 200mm; margin: 0 auto; padding: 0; border: 0; background: #fff; }
+    .copy { width: 100%; min-height: 130mm; padding: 4mm 4mm 3.5mm; background: #fff; color: #000; break-inside: avoid; page-break-inside: avoid; }
+    .copy:first-child { border-bottom: 1.5px dashed #333; margin-bottom: 2.5mm; padding-bottom: 3.5mm; }
+    .copy table { width: 100%; border-collapse: collapse; margin-bottom: 2mm; font-size: 8.2pt; }
+    .copy td, .copy th { border: 1px solid #111; padding: 2px 4px; text-align: left; color: #000; background: #fff; font-size: 8.2pt; vertical-align: middle; }
+    .copy th { background: #f2f2f2; font-weight: 700; }
+    .copy .r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .copy .hd { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 1.5px solid #111; padding-bottom: 1.5mm; margin-bottom: 2mm; font-size: 8.5pt; }
+    .copy .hd b.shop { font-family: Georgia, serif; font-size: 12pt; letter-spacing: 0.05em; }
+    .copy .cols { display: flex; gap: 3mm; }
+    .copy .cols > div { flex: 1; }
+    .copy .sig { display: flex; justify-content: space-between; font-size: 8pt; margin-top: 6mm; padding-top: 1mm; }
+  ` : `
+    body { font-size: 9pt; line-height: 1.35; padding: 0; }
+    .card { border: 1px solid #333; padding: 8px 10px; margin-bottom: 8px; background: #fff; }
+    .card-hd { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; border-bottom: 1px solid #999; padding-bottom: 4px; }
+    .card-title { margin: 0; font-size: 11pt; display: flex; align-items: center; gap: 6px; color: #000; }
+    .card-title svg { width: 13px; height: 13px; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+    .kpi { border: 1px solid #555; padding: 6px 8px; break-inside: avoid; }
+    .kpi-label { font-size: 7.5pt; text-transform: uppercase; color: #333; font-weight: 700; }
+    .kpi-val { font-size: 11pt; font-weight: 700; margin-top: 2px; color: #000; }
+    .kpi-sub { font-size: 7.5pt; color: #444; }
+    .wrap { overflow: visible !important; }
+    table { width: 100%; border-collapse: collapse; font-size: 8pt; }
+    thead { display: table-header-group; }
+    tr { break-inside: avoid; page-break-inside: avoid; }
+    th, td { position: static !important; border: 1px solid #555; padding: 3px 5px; text-align: left; color: #000 !important; background: #fff !important; vertical-align: top; }
+    thead th, tfoot th, tfoot td, .sum-row th, .sum-row td { background: #efefef !important; font-weight: 700; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .mono { font-family: Consolas, Menlo, monospace; }
+    .bold { font-weight: 700; }
+    .mut, .pos, .neg, .warn, .gold-txt { color: #000 !important; }
+    .small { font-size: 7.5pt; }
+    .mt8 { margin-top: 6px; }
+    .mb12 { margin-bottom: 8px; }
+    .badge { display: inline-block; border: 1px solid #555; border-radius: 3px; padding: 1px 4px; font-size: 7.5pt; font-weight: 700; }
+  `;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>${safeTitle}</title>
+<style>${commonCSS}${modeCSS}</style>
+</head>
+<body>${bodyHTML}</body>
+</html>`;
 }
-function printLabel() {
-  const cur = curTag();
-  if (!cur) return toast('Select a tag first.', 'err');
-  updateLabelCssVars();
-  const pa = $('#printArea');
-  pa.innerHTML = labelHTML(cur);
-  drawBarcodes(pa);
-  document.body.classList.remove('print-mode-doc');
-  document.body.classList.add('print-mode-label');
-  window.print();
-}
-window.addEventListener('afterprint', () => {
+
+function closePrintPreview() {
+  printPreviewState = null;
+  const root = $('#printModalRoot');
+  if (root) root.innerHTML = '';
   document.body.classList.remove('print-mode-doc', 'print-mode-label');
   const pa = $('#printArea');
   if (pa) pa.innerHTML = '';
+}
+
+function openPrintPreview({ title, filename, mode, bodyHTML, w, h }) {
+  const html = buildPrintDocument({ title, mode, bodyHTML, w, h });
+  printPreviewState = { title, filename: filename || 'SRI_MBS_print.html', mode, html, w, h };
+
+  // Keep #printArea populated only as fallback for direct Ctrl+P
+  const pa = $('#printArea');
+  if (pa) {
+    pa.innerHTML = bodyHTML;
+    document.body.classList.toggle('print-mode-label', mode === 'label');
+    document.body.classList.toggle('print-mode-doc', mode !== 'label');
+  }
+
+  const root = $('#printModalRoot');
+  if (!root) return openPrintTab();
+  const sizeNote = mode === 'label'
+    ? `Label size ${w} × ${h} mm · Margins: None · Scale: 100%`
+    : 'A4 Portrait · Margins: Minimum/Default · Scale: 100%';
+  root.innerHTML = `<div class="modal-backdrop print-modal-backdrop" data-action="print-backdrop">
+    <div class="modal print-modal" role="dialog" aria-modal="true" aria-labelledby="printModalTitle">
+      <div class="print-modal-hd">
+        <div>
+          <h3 id="printModalTitle">${esc(title)}</h3>
+          <div class="mut small">${esc(sizeNote)}</div>
+        </div>
+        <button type="button" class="btn btn-sec btn-sm" data-action="print-close">Close</button>
+      </div>
+      <div class="print-frame-wrap">
+        <iframe id="printFrame" class="print-iframe" title="${esc(title)}"></iframe>
+      </div>
+      <div class="print-tip">If Chrome preview keeps spinning or doesn't list your printer, click <b>Open Print Tab</b> and press <b>Ctrl+Shift+P</b> (Windows System Print Dialog), or click <b>Save HTML</b>.</div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-sec btn-sm" data-action="print-save-html">${ICONS.dl} Save HTML</button>
+        <button type="button" class="btn btn-sec btn-sm" data-action="print-open-tab">Open Print Tab</button>
+        <button type="button" class="btn btn-gold btn-sm" data-action="print-now">${ICONS.print} Print Now</button>
+      </div>
+    </div>
+  </div>`;
+  const frame = $('#printFrame');
+  if (frame) {
+    frame.srcdoc = html;
+    if (mode === 'label') frame.classList.add('is-label');
+  }
+  const focusBtn = root.querySelector('[data-action="print-now"]');
+  if (focusBtn) focusBtn.focus();
+}
+
+function triggerIframePrint() {
+  const frame = $('#printFrame');
+  if (!frame || !frame.contentWindow) {
+    toast('Preview frame not ready. Click Open Print Tab to print.', 'err');
+    return;
+  }
+  const run = () => {
+    try {
+      frame.contentWindow.focus();
+      frame.contentWindow.print();
+    } catch {
+      toast('Direct print is blocked by this browser. Click Open Print Tab or Save HTML.', 'err');
+    }
+  };
+  try {
+    if (frame.contentDocument && frame.contentDocument.readyState === 'complete') {
+      requestAnimationFrame(() => requestAnimationFrame(run));
+    } else {
+      frame.addEventListener('load', () => requestAnimationFrame(run), { once: true });
+    }
+  } catch {
+    toast('Use Open Print Tab or Save HTML to print.', 'err');
+  }
+}
+
+function openPrintTab() {
+  if (!printPreviewState) return;
+  try {
+    const blob = new Blob([printPreviewState.html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const win = window.open(url, '_blank', 'noopener');
+    if (!win) {
+      downloadBlob(printPreviewState.html, printPreviewState.filename, 'text/html;charset=utf-8');
+      toast('Pop-up blocked — saved printable HTML file. Open it in Chrome and press Ctrl+P.', 'warn');
+    } else {
+      toast('Opened clean print tab. Press Ctrl+P (or Ctrl+Shift+P for System Print Dialog).', 'ok');
+    }
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch {
+    downloadBlob(printPreviewState.html, printPreviewState.filename, 'text/html;charset=utf-8');
+    toast('Saved printable HTML file. Open it in Chrome and press Ctrl+P.', 'info');
+  }
+}
+
+function savePrintHTML() {
+  if (!printPreviewState) return;
+  downloadBlob(printPreviewState.html, printPreviewState.filename, 'text/html;charset=utf-8');
+  toast('Saved ' + printPreviewState.filename + '. Open in Chrome/Edge and press Ctrl+P.', 'ok');
+}
+
+function printDoc(srcId) {
+  const src = document.getElementById(srcId);
+  if (!src) return toast('Nothing available to print.', 'err');
+  const clone = src.cloneNode(true);
+  clone.querySelectorAll('.noprint').forEach(el => el.remove());
+  const isInv = srcId === 'inv';
+  const title = isInv ? `Invoice #${invNo || ''}` : srcId === 'mprint' ? `Monthly Report ${rmonth || today().slice(0, 7)}` : 'SRI MBS CHAINS Report';
+  const filename = isInv ? `SRI_MBS_Invoice_${invNo || today()}.html` : `SRI_MBS_Report_${today()}.html`;
+  openPrintPreview({
+    title,
+    filename,
+    mode: isInv ? 'invoice' : 'report',
+    bodyHTML: clone.outerHTML
+  });
+}
+
+function printLabel() {
+  const cur = curTag();
+  if (!cur) return toast('Select a tag first.', 'err');
+  const w = LW(), h = LH();
+  updateLabelCssVars();
+  const tmp = document.createElement('div');
+  tmp.innerHTML = labelHTML(cur);
+  const bcWmm = +(w * 0.34).toFixed(2);
+  const bcHmm = +(h * 0.62).toFixed(2);
+  tmp.querySelectorAll('svg.bc').forEach(el => renderCode128SVG(el, el.dataset.c || '', 22, bcWmm, bcHmm));
+  openPrintPreview({
+    title: `Barcode Label ${cur.code} (${w} × ${h} mm)`,
+    filename: `SRI_MBS_Label_${cur.code}_${w}x${h}mm.html`,
+    mode: 'label',
+    bodyHTML: tmp.innerHTML,
+    w, h
+  });
+}
+
+window.addEventListener('afterprint', () => {
+  if (!printPreviewState) {
+    document.body.classList.remove('print-mode-doc', 'print-mode-label');
+    const pa = $('#printArea');
+    if (pa) pa.innerHTML = '';
+  }
 });
 
 /* ---------- Central Delegated Event Handlers (Zero inline JS) ---------- */
@@ -3189,6 +3743,11 @@ document.addEventListener('click', ev => {
   const act = btn.dataset.action;
   if (act === 'modal-backdrop') { if (ev.target === btn) closeModal(); return; }
   if (act === 'modal-cancel') { closeModal(); return; }
+  if (act === 'print-backdrop') { if (ev.target === btn) closePrintPreview(); return; }
+  if (act === 'print-close') { closePrintPreview(); return; }
+  if (act === 'print-now') { triggerIframePrint(); return; }
+  if (act === 'print-open-tab') { openPrintTab(); return; }
+  if (act === 'print-save-html') { savePrintHTML(); return; }
   if (act === 'modal-confirm') {
     if (modalState && modalState.onConfirm) {
       const inp = $('#modalInput');
@@ -3259,7 +3818,9 @@ document.addEventListener('click', ev => {
     case 'reset-pw': promptResetPw(btn.dataset.id); break;
     case 'rm-user': confirmRmUser(btn.dataset.id); break;
     case 'export-enc': promptExportEncrypted(); break;
+    case 'export-vault-file': exportVaultFile(); break;
     case 'export-plain': exportPlainBackup(); break;
+    case 'persist-storage': requestPersistStorage(false); break;
     case 'restore-text': handleBackupText(($('#rs').value || '').trim()); break;
     case 'restore-snap': confirmRestoreSnap(+btn.dataset.idx); break;
     case 'audit-cat': auditCat = btn.dataset.cat; render(); break;
@@ -3354,7 +3915,10 @@ document.addEventListener('change', ev => {
 });
 
 document.addEventListener('keydown', ev => {
-  if (ev.key === 'Escape' && modalState) { closeModal(); return; }
+  if (ev.key === 'Escape') {
+    if (printPreviewState) { closePrintPreview(); return; }
+    if (modalState) { closeModal(); return; }
+  }
   const hint = $('#capsHint');
   if (hint && typeof ev.getModifierState === 'function' && ev.target.id === 'lp') {
     hint.classList.toggle('hidden', !ev.getModifierState('CapsLock'));
@@ -3377,30 +3941,8 @@ window.addEventListener('beforeunload', ev => {
 });
 
 render();
+initStorage();
 
 </script>
-  <script type="module">
-  // Import the functions you need from the SDKs you need
-  import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
-  import { getAnalytics } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-analytics.js";
-  // TODO: Add SDKs for Firebase products that you want to use
-  // https://firebase.google.com/docs/web/setup#available-libraries
-
-  // Your web app's Firebase configuration
-  // For Firebase JS SDK v7.20.0 and later, measurementId is optional
-  const firebaseConfig = {
-    apiKey: "AIzaSyDWgulrzd1NzodSG_N-iBrVdcUzX6EGQnQ",
-    authDomain: "sri-mbs-chains.firebaseapp.com",
-    projectId: "sri-mbs-chains",
-    storageBucket: "sri-mbs-chains.firebasestorage.app",
-    messagingSenderId: "350388861914",
-    appId: "1:350388861914:web:aee99829694a2b69b95ee3",
-    measurementId: "G-ZEZFB3NRHG"
-  };
-
-  // Initialize Firebase
-  const app = initializeApp(firebaseConfig);
-  const analytics = getAnalytics(app);
-  </script>
 </body>
 </html>
