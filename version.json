@@ -1,5 +1,5 @@
 {
-  "version": "2.10.0",
+  "version": "2.11.0",
   "updated": "2026-12-29",
-  "notes": "Create Tag piece-name auto-fill (all fields except weight) and support for Buy / Sale (Give) Touch % above 100% (up to 200%) across Tags, Billing, and Cloud Sync"
+  "notes": "Enabled Staff-only Activity Log & CSV export for Manager role and added before → after edit diff details across Bills, Tags, Customers, Dealers, Stock, Receipts, Label Size, and Settings"
 }

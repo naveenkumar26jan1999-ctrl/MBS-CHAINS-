@@ -989,7 +989,7 @@ let loginFails = 0;
 let loginLockUntil = 0;
 const SESSION_KEY = 'SMBS_USER_SESSION_V1';
 const PBKDF2_ITERS = 150000;
-const APP_VERSION = '2.10.0';
+const APP_VERSION = '2.11.0';
 const APP_UPDATED = '2026-12-29';
 let cloudInfo = { projectId: '', firestoreDatabaseId: '', authDomain: '' };
 let syncState = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
@@ -1062,7 +1062,18 @@ const hasFullControl = () => isAdmin();
 const canSeeProfit = () => isAdmin() || isOwner() || isManager();
 const canManageData = () => isAdmin() || isOwner() || isManager();
 const canManageTeam = () => isAdmin() || isOwner() || isManager();
-const canSeeAuditLog = () => isAdmin() || isOwner();
+const canSeeFullAuditLog = () => isAdmin() || isOwner();
+const canSeeAuditLog = () => isAdmin() || isOwner() || isManager();
+const isStaffAuditEntry = a => {
+  const m = /^\[([^\]]+)\s*·\s*(admin|owner|manager|staff)\]\s/i.exec(String((a && a[2]) || ''));
+  return !!m && m[2].toLowerCase() === 'staff';
+};
+const visibleAuditList = () => {
+  const all = Array.isArray(D && D.audit) ? D.audit : [];
+  if (canSeeFullAuditLog()) return all;
+  if (isManager()) return all.filter(isStaffAuditEntry);
+  return [];
+};
 const canManageEmails = () => isAdmin() && isGoogleOwner();
 const canResetData = () => isAdmin() && isGoogleOwner();
 const canEditUserDoc = u => {
@@ -1717,12 +1728,29 @@ async function checkForAppUpdate() {
 
 function save() { return queueSave(); }
 
+function auditVal(v, unit = '') {
+  if (v === null || v === undefined || v === '') return '—';
+  return String(v) + unit;
+}
+function diffFields(pairs) {
+  const parts = [];
+  for (const [label, before, after, unit] of pairs) {
+    const b = auditVal(before, unit), a = auditVal(after, unit);
+    if (b !== a) parts.push(`${label} ${b}→${a}`);
+  }
+  return parts.join(', ');
+}
+function fmtBillItemsShort(items) {
+  const arr = Array.isArray(items) ? items : [];
+  if (!arr.length) return 'none';
+  return arr.map(it => `${String(it.desc || 'Item').slice(0, 14)}(${n(it.pcs)}p/${f3(it.gms)}g@${n(it.t)}%)`).join('+');
+}
 function audit(text, cat = 'admin', skipSave = false) {
   if (!D) return;
   D.audit = Array.isArray(D.audit) ? D.audit : [];
   const label = authUser ? String(authUser.email || '').trim().toLowerCase() : '-';
   const prefix = me && me.username ? `[${me.username} · ${me.role}] ` : '';
-  D.audit.unshift([new Date().toISOString().slice(0, 16).replace('T', ' '), label, clean(prefix + text, 230), cat, slugId('a', cat), nextSeq()]);
+  D.audit.unshift([new Date().toISOString().slice(0, 16).replace('T', ' '), label, clean(prefix + text, 240), cat, slugId('a', cat), nextSeq()]);
   D.audit.length = Math.min(D.audit.length, 250);
   if (!skipSave) save();
 }
@@ -2495,7 +2523,7 @@ function renderHeader() {
     if (id === 'help') {
       if (adm) { lbl = 'Sync & Security'; iconKey = 'help'; }
       else if (isOwner()) { lbl = 'Users & Activity'; iconKey = 'cust'; }
-      else if (isManager()) { lbl = 'Users'; iconKey = 'cust'; }
+      else if (isManager()) { lbl = 'Users & Activity'; iconKey = 'cust'; }
       else { lbl = 'My Password'; iconKey = 'lock'; }
     }
     return `<button type="button" role="tab" aria-selected="${tab === id || (id === 'bills' && tab === 'inv')}" class="nav-btn${tab === id || (id === 'bills' && tab === 'inv') ? ' on' : ''}" data-action="go" data-tab="${id}">${ICONS[iconKey]}<span>${esc(lbl)}</span></button>`;
@@ -2845,7 +2873,22 @@ function saveBill() {
   const manualOverride = Math.abs(rec.prev - n(h.bal)) > 1e-4;
   h.bal = round3(last.bal);
   const wasEdit = !!old; editNo = 0; custFilter = '';
-  audit(`Bill #${no} ${wasEdit ? 'updated' : 'saved'} for ${cu.name} (${f3(rec.pure)} g pure, holder ${h.name} -> ${f3(h.bal)} g${manualOverride ? ', manual OB' : ''})`, 'bill', true);
+  if (wasEdit) {
+    const oldHolder = old.hk ? old.hk.name : '';
+    const diff = diffFields([
+      ['Date', old.date, rec.date],
+      ['Cust', old.name, rec.name],
+      ['Holder', oldHolder, h.name],
+      ['Pure', f3(old.pure), f3(rec.pure), 'g'],
+      ['KP', f3(old.kp), f3(rec.kp), 'g'],
+      ['Bal', f3(old.bal), f3(rec.bal), 'g'],
+      ['Amt', '₹' + Math.round(n(old.amt)), '₹' + Math.round(n(rec.amt))],
+      ['Items', fmtBillItemsShort(old.items), fmtBillItemsShort(rec.items)]
+    ]);
+    audit(`Edited bill #${no}: ${diff || 'no field changes'}${manualOverride ? ' (manual OB)' : ''}`, 'bill', true);
+  } else {
+    audit(`Bill #${no} saved for ${cu.name} (${f3(rec.pure)} g pure, holder ${h.name} → ${f3(h.bal)} g${manualOverride ? ', manual OB' : ''})`, 'bill', true);
+  }
   save(wasEdit ? `Before edit bill #${no}` : `Before bill #${no}`);
   dr = emptyDraft();
   invNo = no; tab = 'inv';
@@ -3031,7 +3074,18 @@ function saveCust() {
   const v = { code, name, addr: clean($('#cad').value, 120), city: clean($('#ccy').value, 60), phone: clean($('#cph').value, 15) };
   if (!phoneOk(v.phone)) return toast('Phone must be 6–15 digits (spaces, + or - allowed).', 'err');
   const c = edCust !== '' ? D.customers[+edCust] : null;
-  if (c) { Object.assign(c, v, { _ts: Date.now() }); edCust = ''; audit(`Updated customer ${code} (${name})`, 'customer'); toast('Customer updated.', 'ok'); }
+  if (c) {
+    const diff = diffFields([
+      ['Code', c.code, v.code],
+      ['Name', c.name, v.name],
+      ['Addr', c.addr, v.addr],
+      ['City', c.city, v.city],
+      ['Phone', c.phone, v.phone]
+    ]);
+    Object.assign(c, v, { _ts: Date.now() }); edCust = '';
+    audit(`Edited customer ${code} (${name}): ${diff || 'no field changes'}`, 'customer');
+    toast('Customer updated.', 'ok');
+  }
   else { D.customers.unshift({ ...v, pin: '', bal: 0, yb: 0, _ts: Date.now() }); audit(`Added customer ${code} (${name})`, 'customer'); toast('Customer added.', 'ok'); }
   render();
 }
@@ -3192,9 +3246,14 @@ function saveDealer() {
     if (D.pending.some((x, i) => i !== +edDealer && x.name.toLowerCase() === name.toLowerCase())) {
       return toast('Another dealer already has this name.', 'err');
     }
+    const diff = diffFields([
+      ['Code', dl.code, code],
+      ['Name', dl.name, name],
+      ['Rem', dl.rem, rem]
+    ]);
     Object.assign(dl, { code, name, rem, _ts: Date.now() });
     edDealer = '';
-    audit(`Updated dealer ${name}${code ? ' (' + code + ')' : ''}`, 'pending');
+    audit(`Edited dealer ${name}${code ? ' (' + code + ')' : ''}: ${diff || 'no field changes'}`, 'pending');
     toast(`Dealer "${name}" updated.`, 'ok');
   } else {
     if (D.pending.some(x => x.name.toLowerCase() === name.toLowerCase())) {
@@ -3234,9 +3293,10 @@ function postPend() {
   if (!h || !(g > 0)) return toast('Choose an account and enter positive grams.', 'err');
   const d = $('#pt').value === 'inc' ? g : -g;
   const nt = clean($('#pn').value, 120);
-  h.bal = round3(n(h.bal) + d);
+  const prev = n(h.bal);
+  h.bal = round3(prev + d);
   D.log.unshift([today(), h.name, round3(d), nt, slugId('l', 'pend'), nextSeq()]);
-  audit(`Pending entry ${h.name} ${d >= 0 ? '+' : ''}${f3(d)} g`, 'pending');
+  audit(`Pending entry ${h.name} ${d >= 0 ? '+' : ''}${f3(d)} g (${f3(prev)}→${f3(h.bal)}g${nt ? ' · ' + nt : ''})`, 'pending');
   toast(`${h.name}: pending now ${f3(h.bal)} g.`, 'ok');
   render();
 }
@@ -3488,14 +3548,17 @@ function recAmt() {
   const bk = HK($('#rk').value), nt = clean($('#rn').value, 120);
   if (bk && bk === h) return toast('Booking holder must be different from Paid by (or select no booking).', 'err');
   const cashPure = round3(g);
-  h.bal = round3(n(h.bal) - cashPure);
+  const prevBal = n(h.bal);
+  h.bal = round3(prevBal - cashPure);
   D.rec.unshift([today(), h.name, 'Amount ₹' + Math.round(amt) + (bno ? ' for bill ' + bno : ''), -cashPure, nt, slugId('r', 'cash'), nextSeq()]);
+  let bkPrev = 0;
   if (bk && cashPure > 0) {
-    bk.bal = round3(n(bk.bal) + cashPure);
+    bkPrev = n(bk.bal);
+    bk.bal = round3(bkPrev + cashPure);
     D.rec.unshift([today(), bk.name, (B ? 'Cash booked for bill ' + B.no : 'Cash booked') + ' from ' + h.name, cashPure, '₹' + Math.round(amt) + ' @₹' + rate + '/g', slugId('r', 'cb'), nextSeq()]);
     (D.bookings = D.bookings || []).unshift({ date: today(), bill: B ? B.no : '', holder: bk.name, gms: 0, amt: Math.round(amt), pure: cashPure, kind: 'cash' });
   }
-  audit(`Amount ₹${Math.round(amt)} received from ${h.name} (−${f3(cashPure)} g)` + (bk ? `; cash booked with ${bk.name} (+${f3(cashPure)} g)` : ''), 'receipt');
+  audit(`Amount ₹${Math.round(amt)} from ${h.name} (${f3(prevBal)}→${f3(h.bal)}g)` + (bk ? `; booked ${bk.name} (${f3(bkPrev)}→${f3(bk.bal)}g)` : ''), 'receipt');
   toast(`${h.name}: pending now ${f3(h.bal)} g.` + (bk ? ` Booked ${f3(cashPure)} g pure with ${bk.name}.` : ''), 'ok');
   cashBill = ''; recDraft.ra = ''; recDraft.rm = ''; recDraft.rk = ''; recDraft.rn = '';
   render();
@@ -3509,10 +3572,11 @@ function katchaBook() {
   if (!katLines(B).length) return toast('This bill has no katcha lines.', 'err');
   if (katBookingOf(B.no)) return toast('Katcha for this bill is already booked.', 'err');
   const pure = katPureOf(B), gms = katGmsOf(B);
-  bk.bal = round3(n(bk.bal) + pure);
+  const bkPrev = n(bk.bal);
+  bk.bal = round3(bkPrev + pure);
   D.rec.unshift([today(), bk.name, 'Katcha booked for bill ' + B.no, pure, 'Katcha ' + f3(gms) + ' g', slugId('r', 'kb'), nextSeq()]);
   (D.bookings = D.bookings || []).unshift({ date: today(), bill: B.no, holder: bk.name, gms, amt: 0, pure, kind: 'katcha' });
-  audit(`Katcha booked bill #${B.no} (${f3(pure)} g) with ${bk.name}`, 'receipt');
+  audit(`Katcha booked bill #${B.no} (${f3(pure)}g) with ${bk.name} (${f3(bkPrev)}→${f3(bk.bal)}g)`, 'receipt');
   toast(`${bk.name}: booked ${f3(pure)} g katcha pure for bill #${B.no}.`, 'ok');
   katBill = ''; recDraft.kh = '';
   render();
@@ -3531,7 +3595,7 @@ function recMetal(printAfter = false) {
     kind: 'recv', date: today(), time: new Date().toTimeString().slice(0, 5),
     name: h.name, code: h.code || '', gms: gw, touch: t, pure, prev, bal: h.bal, note
   };
-  audit(`Metal received from ${h.name}: ${f3(gw)} g @${t}% (${f3(pure)} g pure)`, 'receipt');
+  audit(`Metal received from ${h.name}: ${f3(gw)}g @${t}% (${f3(prev)}→${f3(h.bal)}g)`, 'receipt');
   toast(`${h.name}: pending ${f3(h.bal)} g. Hand pure ${f3(D.hand)} g.`, 'ok');
   render();
   if (printAfter) openMetalVoucher(lastRecVoucher);
@@ -3552,7 +3616,7 @@ function retMetal(printAfter = false) {
     kind: 'ret', date: today(), time: new Date().toTimeString().slice(0, 5),
     name: h.name, code: h.code || '', gms: gw, touch: t, pure, prev, bal: h.bal, note
   };
-  audit(`Returned ${f3(gw)} g @${t}% (${f3(pure)} g pure) to ${h.name}`, 'receipt');
+  audit(`Returned ${f3(gw)}g @${t}% to ${h.name} (${f3(prev)}→${f3(h.bal)}g)`, 'receipt');
   toast(`Return saved. ${h.name}: pending ${f3(h.bal)} g.`, 'ok');
   render();
   if (printAfter) openMetalVoucher(voucher);
@@ -3656,10 +3720,11 @@ function stockMove() {
   if (qq < 0 || ww < 0 || !Number.isInteger(qq)) return toast('Enter whole non-negative pieces and non-negative grams.', 'err');
   if (!qq && !ww) return toast('Enter pieces or grams.', 'err');
   if ((t === 'sale' || t === 'reddish') && (qq > bq(s) || ww > bw(s) + 1e-6)) return toast(`Movement exceeds today's book stock (${bq(s)} pcs, ${f3(bw(s))} g).`, 'err');
+  const oldP = bq(s), oldW = bw(s);
   if (t === 'add') { s.aq = n(s.aq) + qq; s.aw = round3(n(s.aw) + ww); }
   else if (t === 'sale') { s.sq = n(s.sq) + qq; s.sw = round3(n(s.sw) + ww); D.sales.unshift([today(), s.code, ww, qq]); }
   else { s.xq = n(s.xq) + qq; s.xw = round3(n(s.xw) + ww); }
-  audit(`Stock ${t}: ${s.code} ${s.desc} (${qq} pcs, ${f3(ww)} g)`, 'stock');
+  audit(`Edited stock (${t}) ${s.code} ${s.desc}: ${oldP}p/${f3(oldW)}g→${bq(s)}p/${f3(bw(s))}g (chg ${qq}p/${f3(ww)}g)`, 'stock');
   toast(`${s.desc}: now ${bq(s)} pcs, ${f3(bw(s))} g.`, 'ok'); render();
 }
 function stockCount() {
@@ -3667,7 +3732,8 @@ function stockCount() {
   const s = D.stock[+$('#ci').value]; if (!s) return toast('Choose an item.', 'err');
   const c = n($('#cq').value);
   if (c < 0 || !Number.isInteger(c)) return toast('Counted pieces must be a whole non-negative number.', 'err');
-  s.pq = c; audit(`Counted ${s.code}: ${c} pcs`, 'stock');
+  const oldPq = s.pq == null ? '—' : s.pq;
+  s.pq = c; audit(`Edited count ${s.code}: ${oldPq}→${c} pcs (book ${bq(s)})`, 'stock');
   toast(`${s.desc}: counted ${c} pcs.`, 'ok'); render();
 }
 function stockNew() {
@@ -4538,11 +4604,19 @@ function saveTag() {
   if (!(pt > 0 && pt <= MAX_TOUCH) || !(st > 0 && st <= MAX_TOUCH)) return toast(`Enter touch between 0 and ${MAX_TOUCH}%.`, 'err');
   const sold = n(s.sq) > 0 || n(s.xq) > 0 || D.bills.some(b => (b.items || []).some(it => it.tag === s.code));
   if (sold && (pcs !== s.aq || Math.abs(gms - s.aw) > 1e-6)) return toast('This tag has sales. Only name and touch can change.', 'err');
+  const oldPt = s.pt != null ? n(s.pt) : +(n(s.j) * 100).toFixed(2);
+  const diff = diffFields([
+    ['Piece', s.desc, desc],
+    ['Pcs', s.aq, pcs],
+    ['Wt', f3(s.aw), f3(gms), 'g'],
+    ['Buy', +oldPt.toFixed(2), +pt.toFixed(2), '%'],
+    ['Give', +n(s.st).toFixed(2), +st.toFixed(2), '%']
+  ]);
   dealerRev(s);
   s.desc = desc; s.st = st; s.pt = pt; s.j = pt / 100; s.aq = pcs; s.aw = gms;
   s.dpure = s.dealer ? round3(pureOf(gms, pt)) : 0;
   if (s.dealer && s.dpure) { const h = dealerHold(s.dealer); h.bal = round3(n(h.bal) - s.dpure); }
-  audit(`Updated tag ${s.code}`, 'tag'); editTag = '';
+  audit(`Edited tag ${s.code}: ${diff || 'no field changes'}`, 'tag'); editTag = '';
   toast(`Tag ${s.code} updated.`, 'ok'); render();
 }
 function confirmDelTag(code) {
@@ -4698,9 +4772,17 @@ function saveSett() {
   if (!phoneOk(phone)) return toast('Phone must be 6–15 digits.', 'err');
   if (!(rate > 0 && rate <= 1e7)) return toast('Gold rate must be greater than zero.', 'err');
   if (!(hm >= 0 && hm <= 1e6)) return toast('Making charge cannot be negative.', 'err');
+  const oldS = D.set || {};
+  const diff = diffFields([
+    ['Name', oldS.name, name],
+    ['Addr', oldS.addr, addr],
+    ['Phone', oldS.phone, phone],
+    ['Rate', '₹' + n(oldS.rate), '₹' + rate],
+    ['HM', '₹' + n(oldS.hm), '₹' + hm]
+  ]);
   D.set = { ...D.set, name, addr, phone, rate, hm };
   D.rates[today()] = rate;
-  audit(`Updated settings (rate ₹${rate}/g, HM ₹${hm})`, 'admin');
+  audit(`Edited settings: ${diff || 'no field changes'}`, 'admin');
   toast('Settings saved.', 'ok'); render();
 }
 
@@ -4816,12 +4898,19 @@ function vHelp() {
     ${adm && !fullUserMgr ? `<div class="mut small mt8"><b>Note:</b> This PC is connected with a shared Email ID, so only Staff IDs can be created/edited here. Use the primary Google PC to manage Admin, Owner, or Manager IDs.</div>` : ''}
   </div>`;
 
-  const actList = (D.audit || []).filter(a => auditCat === 'all' || (a[3] || 'admin') === auditCat).slice(0, 60);
+  const auditSrc = visibleAuditList();
+  const actList = auditSrc.filter(a => auditCat === 'all' || (a[3] || 'admin') === auditCat).slice(0, 60);
   const actRows = actList.map(a => `<tr><td class="mono small mut">${esc(a[0])}</td><td class="bold small">${esc(a[1])}</td><td><span class="badge badge-mut">${esc(a[3] || 'admin')}</span></td><td>${esc(a[2])}</td></tr>`).join('');
   const auditCard = `<div class="card wrap">
-    <div class="card-hd"><h2 class="card-title">Activity &amp; Audit Log</h2><button type="button" class="btn btn-sec btn-sm" data-action="export-audit">${ICONS.dl} Export CSV</button></div>
-    <div class="chips mb8">${[['all', 'All'], ['auth', 'Auth'], ['security', 'Security'], ['bill', 'Bills'], ['receipt', 'Receipts'], ['stock', 'Stock'], ['tag', 'Tags'], ['customer', 'Customers']].map(([c, l]) => `<button type="button" class="chip${auditCat === c ? ' on' : ''}" data-action="audit-cat" data-cat="${c}">${l}</button>`).join('')}</div>
-    <table><thead><tr><th>Time (UTC)</th><th>PC Email</th><th>Category</th><th>Event (User ID &amp; Action)</th></tr></thead><tbody>${actRows || '<tr><td colspan="4" class="mut">No activity yet.</td></tr>'}</tbody></table>
+    <div class="card-hd">
+      <div>
+        <h2 class="card-title">${manager ? 'Staff Activity Log' : 'Activity &amp; Audit Log'}</h2>
+        <div class="mut small" style="margin-top:2px">${manager ? 'Showing Staff user actions only · Edits show before → after changes' : 'All user actions · Edits show before → after changes'}</div>
+      </div>
+      <button type="button" class="btn btn-sec btn-sm" data-action="export-audit">${ICONS.dl} Export CSV</button>
+    </div>
+    <div class="chips mb8">${[['all', 'All'], ['auth', 'Auth'], ['security', manager ? 'PW / Exports' : 'Security'], ['bill', 'Bills'], ['receipt', 'Receipts'], ['stock', 'Stock'], ['tag', 'Tags'], ['customer', 'Customers'], ['pending', 'Dealers']].map(([c, l]) => `<button type="button" class="chip${auditCat === c ? ' on' : ''}" data-action="audit-cat" data-cat="${c}">${l}</button>`).join('')}</div>
+    <table><thead><tr><th>Time (UTC)</th><th>PC Email</th><th>Category</th><th>Event (User ID &amp; Before → After)</th></tr></thead><tbody>${actRows || `<tr><td colspan="4" class="mut">${manager ? 'No staff activity yet.' : 'No activity yet.'}</td></tr>`}</tbody></table>
   </div>`;
 
   const usedBytes = estimateLedgerBytes();
@@ -4830,15 +4919,16 @@ function vHelp() {
   const poolBarCls = usedPct >= 85 ? 'full' : usedPct >= 70 ? 'warn' : '';
   const usedLabel = formatBytes(usedBytes);
 
-  // Manager: ONLY Add/Manage Staff Users (Sync & Security completely locked)
+  // Manager: Add/Manage Staff Users + Staff-only Activity Log (Sync & Security completely locked)
   if (manager) {
     return `<div class="page-head">
       <div>
-        <h1 class="page-title">Users</h1>
-        <p class="page-sub">Signed in as <b class="mono">${esc(me.username)}</b> (Manager) · Add or manage Staff login IDs · Shared Cloud Storage: <b>${esc(usedLabel)}</b> (0 KB from Gmail / Drive)</p>
+        <h1 class="page-title">Users &amp; Staff Activity</h1>
+        <p class="page-sub">Signed in as <b class="mono">${esc(me.username)}</b> (Manager) · Add/manage Staff users &amp; view Staff Activity Log · Shared Cloud Storage: <b>${esc(usedLabel)}</b> (0 KB from Gmail / Drive)</p>
       </div>
     </div>
-    ${usersCard}`;
+    ${usersCard}
+    ${auditCard}`;
   }
 
   // Owner: Add/Manage Staff Users + Activity & Audit Log ONLY (Sync & Security completely locked)
@@ -5065,9 +5155,10 @@ async function handleChangeUserRole(username, newRole) {
     toast('At least one active Admin ID is required.', 'err');
     return render();
   }
+  const oldRole = roleLabel(u.role);
   try {
     await window.SMBSCloud.updateShopUser(activeShopId, username, { role: newRole });
-    audit(`Changed role of ${username} to ${roleLabel(newRole)}`, 'security');
+    audit(`Edited role of ${username}: ${oldRole}→${roleLabel(newRole)}`, 'security');
     toast(`Updated ${username} to ${roleLabel(newRole)}.`, 'ok');
   } catch (err) {
     toast('Could not update role: ' + ((err && err.error) || 'error'), 'err');
@@ -5823,7 +5914,8 @@ document.addEventListener('click', ev => {
       if (requireManager('Only Admin, Owner, or Manager can change label size.')) break;
       const w = n($('#lbw').value), h = n($('#lbh').value);
       if (!(w >= 20 && w <= 104 && h >= 8 && h <= 60)) return toast('Width must be 20–104 mm and height 8–60 mm.', 'err');
-      D.set.lwm = w; D.set.lhm = h; audit(`Saved label size ${w}x${h} mm`, 'tag');
+      const oldW = LW(), oldH = LH();
+      D.set.lwm = w; D.set.lhm = h; audit(`Edited label size: ${oldW}×${oldH}→${w}×${h} mm`, 'tag');
       toast(`Label size saved: ${w} × ${h} mm.`, 'ok'); render(); break;
     }
     case 'print-doc': printDoc(btn.dataset.src); break;
@@ -5892,8 +5984,10 @@ document.addEventListener('click', ev => {
       break;
     }
     case 'export-audit': {
-      if (!canSeeAuditLog()) { toast('Only Admin or Owner can export audit logs.', 'err'); break; }
-      exportCSV(`SRI_MBS_audit_${today()}.csv`, ['Time_UTC', 'PC_Email', 'Category', 'Event'], (D.audit || []).map(a => [a[0], a[1], a[3] || 'admin', a[2]])); break;
+      if (!canSeeAuditLog()) { toast('Only Admin, Owner, or Manager can export audit logs.', 'err'); break; }
+      const list = visibleAuditList();
+      const fn = isManager() ? `SRI_MBS_staff_audit_${today()}.csv` : `SRI_MBS_audit_${today()}.csv`;
+      exportCSV(fn, ['Time_UTC', 'PC_Email', 'Category', 'Event'], list.map(a => [a[0], a[1], a[3] || 'admin', a[2]])); break;
     }
   }
 });
