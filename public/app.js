@@ -8,6 +8,7 @@ const MAX_BACKUP_BYTES = 5 * 1024 * 1024;
 const MAX_ITEMS_PER_BILL = 100;
 const MAX_TOUCH = 200;
 const MAX_IMPORT_ROWS = 500;
+const MAX_BULK_TAGS = 500;
 const KL = [['Katcha gold', 0], ['Katcha gold', 0.25], ['Katcha gold', 0.25], ['PURE', 0]];
 const GOOGLE_G_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.56-5.17 3.56-8.83z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.88-3c-1.07.72-2.45 1.15-4.05 1.15-3.12 0-5.76-2.1-6.7-4.94H1.3v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.3 14.31A7.2 7.2 0 0 1 4.92 12c0-.8.14-1.58.38-2.31V6.59H1.3A12 12 0 0 0 0 12c0 1.94.46 3.77 1.3 5.41l4-3.1z"/><path fill="#EA4335" d="M12 4.75c1.76 0 3.34.6 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.3 6.59l4 3.1C6.24 6.85 8.88 4.75 12 4.75z"/></svg>';
 
@@ -537,10 +538,11 @@ function xlsxColName(idx) {
   }
   return s;
 }
-function buildXLSX(sheetName, headers, rows, colWidths, colStyles) {
+function buildXLSX(sheetName, headers, rows, colWidths, colStyles, blankRows = 0) {
   const cleanSheet = xmlEsc(String(sheetName || 'Sheet1').replace(/[\\/:*?\[\]]/g, ' ').trim().slice(0, 31) || 'Sheet1');
   const numCols = Math.max(1, headers.length);
-  const totalRows = rows.length + 1;
+  const extraBlank = Math.max(0, Math.min(1000, Math.floor(n(blankRows))));
+  const totalRows = rows.length + extraBlank + 1;
   const lastRef = `${xlsxColName(numCols - 1)}${totalRows}`;
   const widths = headers.map((h, i) => {
     if (colWidths && colWidths[i] > 0) return colWidths[i];
@@ -572,6 +574,14 @@ function buildXLSX(sheetName, headers, rows, colWidths, colStyles) {
     }).join('');
     return `<row r="${rn}">${cells}</row>`;
   }).join('');
+  let blankXml = '';
+  for (let b = 0; b < extraBlank; b++) {
+    const rn = rows.length + 2 + b;
+    blankXml += `<row r="${rn}">${headers.map((_, ci) => {
+      const sIdx = colStyles && colStyles[ci] != null ? colStyles[ci] : 0;
+      return `<c r="${xlsxColName(ci)}${rn}" s="${sIdx}"/>`;
+    }).join('')}</row>`;
+  }
 
   const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -637,8 +647,8 @@ function buildXLSX(sheetName, headers, rows, colWidths, colStyles) {
   <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
   <sheetFormatPr defaultRowHeight="17"/>
   ${colsXml}
-  <sheetData>${hdrXml}${bodyXml}</sheetData>
-  <autoFilter ref="A1:${lastRef}"/>
+  <sheetData>${hdrXml}${bodyXml}${blankXml}</sheetData>
+  <autoFilter ref="A1:${xlsxColName(numCols - 1)}${Math.max(1, rows.length + 1)}"/>
 </worksheet>`;
 
   const enc = new TextEncoder();
@@ -651,11 +661,196 @@ function buildXLSX(sheetName, headers, rows, colWidths, colStyles) {
     { name: 'xl/worksheets/sheet1.xml', data: enc.encode(sheetXml) }
   ]);
 }
-function exportXLSX(filename, sheetName, headers, rows, colWidths, colStyles) {
-  const bytes = buildXLSX(sheetName, headers, rows, colWidths, colStyles);
+function exportXLSX(filename, sheetName, headers, rows, colWidths, colStyles, blankRows = 0) {
+  const bytes = buildXLSX(sheetName, headers, rows, colWidths, colStyles, blankRows);
   downloadBlob(bytes, filename, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   audit('Exported Excel: ' + filename, 'security');
   toast('Downloaded ' + filename, 'ok');
+}
+
+/* ---------- Pure-JS Offline Excel (.xlsx) & CSV Reader ---------- */
+function decodeXmlEnt(s) {
+  return String(s || '').replace(/&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g, (_, e) => {
+    if (e === 'amp') return '&';
+    if (e === 'lt') return '<';
+    if (e === 'gt') return '>';
+    if (e === 'quot') return '"';
+    if (e === 'apos') return "'";
+    if (e[0] === '#') {
+      const cp = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : '';
+    }
+    return '';
+  });
+}
+function colIdxFromRef(ref) {
+  const m = /^([A-Za-z]+)/.exec(String(ref || ''));
+  if (!m) return -1;
+  let idx = 0;
+  for (let i = 0; i < m[1].length; i++) idx = idx * 26 + (m[1].toUpperCase().charCodeAt(i) - 64);
+  return idx - 1;
+}
+function parseZipEntries(arrayBuf) {
+  const bytes = arrayBuf instanceof Uint8Array ? arrayBuf : new Uint8Array(arrayBuf);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  const minPos = Math.max(0, bytes.length - 65557);
+  for (let i = bytes.length - 22; i >= minPos; i--) {
+    if (view.getUint32(i, true) === 0x06054B50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error('Not a valid .xlsx (ZIP) file.');
+  const totalEntries = view.getUint16(eocd + 10, true);
+  let ptr = view.getUint32(eocd + 16, true);
+  const dec = new TextDecoder();
+  const entries = {};
+  for (let i = 0; i < totalEntries; i++) {
+    if (ptr + 46 > bytes.length || view.getUint32(ptr, true) !== 0x02014B50) break;
+    const method = view.getUint16(ptr + 10, true);
+    const compSize = view.getUint32(ptr + 20, true);
+    const nameLen = view.getUint16(ptr + 28, true);
+    const extraLen = view.getUint16(ptr + 30, true);
+    const commentLen = view.getUint16(ptr + 32, true);
+    const localOff = view.getUint32(ptr + 42, true);
+    const name = dec.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen)).replace(/\\/g, '/');
+    if (localOff + 30 <= bytes.length && view.getUint32(localOff, true) === 0x04034B50) {
+      const lnLen = view.getUint16(localOff + 26, true);
+      const lxLen = view.getUint16(localOff + 28, true);
+      const dataStart = localOff + 30 + lnLen + lxLen;
+      if (dataStart + compSize <= bytes.length) {
+        entries[name.toLowerCase()] = { name, method, data: bytes.subarray(dataStart, dataStart + compSize) };
+      }
+    }
+    ptr += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+async function inflateZipEntry(entry) {
+  if (!entry) return '';
+  let outBytes;
+  if (entry.method === 0) outBytes = entry.data;
+  else if (entry.method === 8) {
+    if (typeof DecompressionStream !== 'function') throw new Error('Browser does not support reading compressed .xlsx files. Please save as CSV in Excel and upload.');
+    const ds = new DecompressionStream('deflate-raw');
+    const stream = new Blob([entry.data]).stream().pipeThrough(ds);
+    outBytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  } else {
+    throw new Error('Unsupported Excel compression method (' + entry.method + '). Save as .xlsx or .csv.');
+  }
+  return new TextDecoder('utf-8').decode(outBytes);
+}
+function extractXmlTagsText(fragment, localTag) {
+  const re = new RegExp(`<(?:[A-Za-z0-9_]+:)?${localTag}\\b[^>]*>([\\s\\S]*?)<\\/(?:[A-Za-z0-9_]+:)?${localTag}>`, 'g');
+  let out = '', m;
+  while ((m = re.exec(fragment)) !== null) out += decodeXmlEnt(m[1]);
+  return out;
+}
+async function parseXLSXRows(arrayBuf) {
+  const entries = parseZipEntries(arrayBuf);
+  const shared = [];
+  const ssEntry = entries['xl/sharedstrings.xml'];
+  if (ssEntry) {
+    const ssXml = await inflateZipEntry(ssEntry);
+    const siRe = /<(?:[A-Za-z0-9_]+:)?si\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?si>/g;
+    let m;
+    while ((m = siRe.exec(ssXml)) !== null) {
+      const cleaned = m[1].replace(/<(?:[A-Za-z0-9_]+:)?rPh\b[^>]*>[\s\S]*?<\/(?:[A-Za-z0-9_]+:)?rPh>/g, '');
+      shared.push(extractXmlTagsText(cleaned, 't'));
+    }
+  }
+  let sheetPath = 'xl/worksheets/sheet1.xml';
+  const wbEntry = entries['xl/workbook.xml'];
+  const relsEntry = entries['xl/_rels/workbook.xml.rels'];
+  if (wbEntry && relsEntry) {
+    const wbXml = await inflateZipEntry(wbEntry);
+    const relsXml = await inflateZipEntry(relsEntry);
+    const sm = /<(?:[A-Za-z0-9_]+:)?sheet\b[^>]*\br:id="([^"]+)"/.exec(wbXml);
+    if (sm) {
+      const rId = sm[1];
+      const relRe = /<Relationship\b([^>]*?)\/?>/g;
+      let rm;
+      while ((rm = relRe.exec(relsXml)) !== null) {
+        const attrs = rm[1];
+        const idM = /\bId="([^"]+)"/.exec(attrs);
+        const tgM = /\bTarget="([^"]+)"/.exec(attrs);
+        if (idM && tgM && idM[1] === rId) {
+          let t = tgM[1].replace(/\\/g, '/').replace(/^\/+/, '');
+          if (!/^xl\//i.test(t)) t = 'xl/' + t;
+          if (entries[t.toLowerCase()]) sheetPath = t.toLowerCase();
+          break;
+        }
+      }
+    }
+  }
+  const sheetEntry = entries[sheetPath.toLowerCase()] || Object.values(entries).find(e => /^xl\/worksheets\/sheet\d+\.xml$/i.test(e.name));
+  if (!sheetEntry) throw new Error('No worksheet found inside Excel file.');
+  const sheetXml = await inflateZipEntry(sheetEntry);
+  const rows = [];
+  const rowRe = /<(?:[A-Za-z0-9_]+:)?row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?row>)/g;
+  let rm;
+  while ((rm = rowRe.exec(sheetXml)) !== null) {
+    const inner = rm[2] || '';
+    if (!inner) continue;
+    const row = [];
+    const cRe = /<(?:[A-Za-z0-9_]+:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?c>)/g;
+    let cm;
+    while ((cm = cRe.exec(inner)) !== null) {
+      const attrs = cm[1] || '';
+      const body = cm[2] || '';
+      const refM = /\br="([^"]+)"/.exec(attrs);
+      const tM = /\bt="([^"]+)"/.exec(attrs);
+      const ci = refM ? colIdxFromRef(refM[1]) : row.length;
+      if (ci < 0 || ci > 60) continue;
+      const cellType = tM ? tM[1] : '';
+      let val = '';
+      if (cellType === 'inlineStr') {
+        val = extractXmlTagsText(body, 't');
+      } else {
+        const vM = /<(?:[A-Za-z0-9_]+:)?v\b[^>]*>([\s\S]*?)<\/(?:[A-Za-z0-9_]+:)?v>/.exec(body);
+        const raw = vM ? decodeXmlEnt(vM[1]) : '';
+        if (cellType === 's') {
+          const si = parseInt(raw, 10);
+          val = Number.isInteger(si) && shared[si] !== undefined ? shared[si] : '';
+        } else if (cellType === 'b') {
+          val = raw === '1' ? 'TRUE' : 'FALSE';
+        } else {
+          val = raw;
+        }
+      }
+      row[ci] = val;
+    }
+    if (row.some(v => String(v ?? '').trim() !== '')) rows.push(row.map(v => String(v ?? '')));
+  }
+  return rows;
+}
+function parseCSVRows(text) {
+  const s = String(text || '').replace(/^\uFEFF/, '');
+  const firstLine = s.split(/\r?\n/, 1)[0] || '';
+  const delim = firstLine.includes('\t') && !firstLine.includes(',') ? '\t' : ',';
+  const rows = [];
+  let row = [], field = '', inQuotes = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (s[i + 1] === '"') { field += '"'; i++; }
+        else inQuotes = false;
+      } else field += ch;
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delim) {
+      row.push(field); field = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && s[i + 1] === '\n') i++;
+      row.push(field); field = '';
+      if (row.some(v => v.trim() !== '')) rows.push(row);
+      row = [];
+    } else {
+      field += ch;
+    }
+  }
+  row.push(field);
+  if (row.some(v => v.trim() !== '')) rows.push(row);
+  return rows;
 }
 
 /* ---------- Web Crypto & Envelope-Encrypted Vault ---------- */
@@ -989,9 +1184,10 @@ let loginFails = 0;
 let loginLockUntil = 0;
 const SESSION_KEY = 'SMBS_USER_SESSION_V1';
 const PBKDF2_ITERS = 150000;
-const APP_VERSION = '2.12.0';
+const APP_VERSION = '2.13.0';
 const APP_UPDATED = '2026-12-29';
 let pendingLoginAudit = null;
+let bulkTagDraft = null;
 let cloudInfo = { projectId: '', firestoreDatabaseId: '', authDomain: '' };
 let syncState = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
 let syncErrMsg = '';
@@ -4068,6 +4264,11 @@ function tagsOn(d) {
     return String(b.created || '').localeCompare(String(a.created || '')) || (codeNum(b.code) - codeNum(a.code));
   });
 }
+function visibleTagsOn(d) {
+  const base = tagsOn(d);
+  if (!String(q || '').trim()) return base;
+  return base.filter(s => hit(`${s.code} ${s.desc} ${s.dealer || ''} ${f3(bw(s))} ${s.st ?? ''}`));
+}
 function curTag() { const L = tagsOn(tdate || today()); return L.find(x => x.code === lblCode) || L[0] || null; }
 function normPieceName(s) {
   return String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -4595,20 +4796,31 @@ function buildLabelsPDF(tags, wMm, hMm, prefsOverride) {
 }
 
 function vTags() {
-  const w = LW(), h = LH(), d = tdate || today(), L = tagsOn(d), cur = curTag();
+  const w = LW(), h = LH(), d = tdate || today(), allOnDate = tagsOn(d), L = visibleTagsOn(d), cur = curTag();
   // Prune deleted tag codes from selection set
   const existingCodes = new Set(D.stock.filter(x => x.tg).map(x => x.code));
   for (const c of Array.from(selTags)) { if (!existingCodes.has(c)) selTags.delete(c); }
   const allOnDateChecked = L.length > 0 && L.every(s => selTags.has(s.code));
   const selCount = selTags.size;
-  const et = editTag ? D.stock.find(x => x.code === editTag && x.tg) : null;
-  const edit = et ? `<div class="card card-gold"><div class="card-hd"><h2 class="card-title">Edit Tag ${esc(et.code)}</h2></div>
-    <label class="fl" for="eTn">Piece Name</label><input id="eTn" maxlength="120" value="${esc(et.desc)}">
-    <div class="row"><div><label class="fl" for="eTp">Pieces</label><input id="eTp" type="number" min="1" step="1" value="${et.aq}"></div><div><label class="fl" for="eTg">Weight g</label><input id="eTg" type="number" min="0.001" step="0.001" value="${et.aw}"></div></div>
-    <div class="row"><div><label class="fl" for="eTpt">Purchase / Buy Touch %</label><input id="eTpt" type="number" min="0.01" max="${MAX_TOUCH}" step="0.01" value="${et.pt || +(et.j * 100).toFixed(2)}"></div><div><label class="fl" for="eTst">Sale / Give Touch %</label><input id="eTst" type="number" min="0.01" max="${MAX_TOUCH}" step="0.01" value="${et.st}"></div></div>
-    <div class="mut small mb8">Weight and pieces can only change before the tag is sold.</div>
-    <div class="flex"><button type="button" class="btn" data-action="save-tag">Save Changes</button><button type="button" class="btn btn-sec" data-action="cancel-tag">Cancel</button></div></div>` : '';
   const rows = L.map(s => {
+    if (editTag === s.code) {
+      return `<tr class="tag-edit-row"><td colspan="9">
+        <div class="inline-tag-hd">
+          <div><b class="mono">Editing ${esc(s.code)}</b> <span class="mut small">· Weight &amp; pieces can only change before the tag is sold.</span></div>
+        </div>
+        <div class="inline-tag-grid">
+          <div><label class="fl" for="eTn">Piece Name</label><input id="eTn" maxlength="120" list="pieceNameList" value="${esc(s.desc)}"></div>
+          <div><label class="fl" for="eTp">Pieces</label><input id="eTp" type="number" min="1" step="1" value="${s.aq}"></div>
+          <div><label class="fl" for="eTg">Weight g</label><input id="eTg" type="number" min="0.001" step="0.001" value="${s.aw}"></div>
+          <div><label class="fl" for="eTpt">Buy Touch %</label><input id="eTpt" type="number" min="0.01" max="${MAX_TOUCH}" step="0.01" value="${s.pt || +(s.j * 100).toFixed(2)}"></div>
+          <div><label class="fl" for="eTst">Sale / Give %</label><input id="eTst" type="number" min="0.01" max="${MAX_TOUCH}" step="0.01" value="${s.st}"></div>
+          <div class="inline-tag-actions">
+            <button type="button" class="btn btn-sm" data-action="save-tag">${ICONS.check} Update</button>
+            <button type="button" class="btn btn-sec btn-sm" data-action="cancel-tag">Cancel</button>
+          </div>
+        </div>
+      </td></tr>`;
+    }
     const isChk = selTags.has(s.code);
     return `<tr>
     <td><input type="checkbox" class="tag-chk" data-change="toggle-tag-sel" data-code="${esc(s.code)}" aria-label="Select ${esc(s.code)}"${isChk ? ' checked' : ''}></td>
@@ -4629,6 +4841,44 @@ function vTags() {
     </td>
   </tr>`;
   }).join('');
+
+  let bulkPreviewHtml = '';
+  if (bulkTagDraft && Array.isArray(bulkTagDraft.rows)) {
+    const validRows = bulkTagDraft.rows.filter(r => !r.err);
+    const errCount = bulkTagDraft.rows.length - validRows.length;
+    const totPcs = validRows.reduce((a, r) => a + r.pcs, 0);
+    const totWt = validRows.reduce((a, r) => a + r.gms, 0);
+    const pRows = bulkTagDraft.rows.slice(0, 120).map(r => `<tr class="${r.err ? 'bulk-err-row' : ''}">
+      <td class="mut small">${r.rowNo}</td>
+      <td class="bold">${esc(r.desc || '—')}</td>
+      <td class="num">${r.err ? esc(r.rawPcs ?? '') : r.pcs}</td>
+      <td class="num">${r.err ? esc(r.rawGms ?? '') : f3(r.gms)}</td>
+      <td class="num">${r.err ? esc(r.rawPt ?? '') : esc(r.pt)}</td>
+      <td class="num">${r.err ? esc(r.rawSt ?? '') : esc(r.st)}</td>
+      <td>${esc(r.dealer || '—')}</td>
+      <td>${r.err ? `<span class="badge badge-neg">${esc(r.err)}</span>` : '<span class="badge badge-pos">Ready</span>'}</td>
+    </tr>`).join('');
+    bulkPreviewHtml = `<div class="mt12">
+      <div class="flex" style="justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center">
+        <div class="flex" style="flex-wrap:wrap;gap:6px;align-items:center">
+          <span class="badge badge-pos">${validRows.length} ready</span>
+          ${errCount ? `<span class="badge badge-neg">${errCount} error(s)</span>` : ''}
+          <span class="small mut">${esc(bulkTagDraft.filename)} · ${totPcs} pcs · ${f3(totWt)} g total</span>
+        </div>
+        <div class="flex" style="flex-wrap:wrap;gap:8px;align-items:center">
+          <label class="check-row" style="margin:0"><input type="checkbox" data-change="toggle-bulk-autosel"${bulkTagDraft.autoSelect ? ' checked' : ''}> Auto-select for Print / PDF</label>
+          <button type="button" class="btn btn-sec btn-sm" data-action="clear-bulk-tags">Cancel</button>
+          <button type="button" class="btn btn-sm" data-action="commit-bulk-tags"${validRows.length ? '' : ' disabled'}>${ICONS.tags} Generate ${validRows.length} Tag(s)</button>
+        </div>
+      </div>
+      <div class="bulk-preview-tbl"><table>
+        <thead><tr><th>Row</th><th>Piece Name</th><th class="num">Pcs</th><th class="num">Weight g</th><th class="num">Buy %</th><th class="num">Give %</th><th>Dealer</th><th>Status</th></tr></thead>
+        <tbody>${pRows || '<tr><td colspan="8" class="mut">No data rows found in file.</td></tr>'}</tbody>
+      </table></div>
+      ${bulkTagDraft.rows.length > 120 ? `<div class="mut small mt4">Showing first 120 of ${bulkTagDraft.rows.length} rows in preview; all ${validRows.length} valid rows will be generated.</div>` : ''}
+    </div>`;
+  }
+
   const exportCount = selCount > 0 ? selCount : L.length;
   const exportScope = selCount > 0 ? String(selCount) : `All ${L.length}`;
   return `<div class="page-head">
@@ -4674,18 +4924,33 @@ function vTags() {
       <details class="guide"><summary>TSC TTP-244 Pro, Fingers WL15 &amp; Chrome help</summary><p><b>1. Scan issue (Fingers 2D WL15):</b> Use <b>QR Code (2D)</b> (default) — it prints at <b>14.8 mil</b> (3× exact 203-DPI dots), well above WL15's 10 mil 2D spec and scans from any angle! Both QR and Code 128 snap to exact integer 203-DPI dots.<br><b>2. Upside-down / shifted label:</b> Turn on <b>Rotate 180°</b> if printing upside down, and nudge <b>Shift X / Y (mm)</b> if the barcode shifts off the sticker edge.<br><b>3. Printer missing in Chrome (shows in Edge):</b> Websites cannot control Chrome's printer list. In Chrome press <b>Ctrl+Shift+P</b> (System Print Dialog), or click <b>Save PDF</b> and print from Edge. Also check Windows Settings → Printers &amp; scanners → <b>TSC TTP-244 Pro</b> is <b>Ready</b> (remove stale "(Copy 1)" duplicates) and restart Chrome.</p></details>
     </div>
   </div>
-  ${edit}
+  <div class="card">
+    <div class="card-hd">
+      <div>
+        <h2 class="card-title">${ICONS.ul}Bulk Create Tags (Excel / CSV)</h2>
+        <div class="mut small" style="margin-top:2px">1. Download Excel format → 2. Fill 100–500 rows → 3. Upload to generate &amp; print all tags at once</div>
+      </div>
+      <div class="bulk-tag-bar">
+        <button type="button" class="btn btn-sec btn-sm" data-action="dl-bulk-tag-tpl">${ICONS.dl} Download Format (.xlsx)</button>
+        <label class="btn btn-gold btn-sm file-btn-wrap">${ICONS.ul} Upload Excel / CSV<input type="file" id="bulkTagFile" accept=".xlsx,.csv,.txt" data-change="upload-bulk-tags"></label>
+      </div>
+    </div>
+    <div class="mut small">Columns: <b>Piece Name</b> | <b>Pieces</b> | <b>Weight g</b> | <b>Buy Touch %</b> | <b>Sale / Give Touch %</b> (up to ${MAX_TOUCH}%) | <b>Dealer (Optional)</b> · Example: <code>FANCE CHAIN | 1 | 12.500 | 91.6 | 105 | Sri Balaji</code></div>
+    ${bulkPreviewHtml}
+  </div>
   <div class="card"><div class="filter-bar">
-    <div style="flex:1;min-width:160px"><label class="fl" for="td2" style="margin-bottom:2px">Tags by Date</label><input type="date" id="td2" value="${esc(d)}" data-change="pick-tdate" style="margin:0"${tdateAll ? ' disabled' : ''}></div>
+    <input id="qq" placeholder="Search tag code, piece name, dealer, or weight…" value="${esc(q)}" data-input="search" style="flex:2;min-width:220px;margin:0">
+    ${q ? `<button type="button" class="btn btn-sec btn-sm" data-action="clear-search">Clear</button>` : ''}
+    <div style="min-width:155px"><label class="fl" for="td2" style="margin-bottom:2px">Tags by Date</label><input type="date" id="td2" value="${esc(d)}" data-change="pick-tdate" style="margin:0"${tdateAll ? ' disabled' : ''}></div>
     <label class="check-row" style="margin:14px 4px 0"><input type="checkbox" data-change="toggle-tdate-all"${tdateAll ? ' checked' : ''}> All Dates</label>
     ${sortSelectHTML('tags', [['new','New → Old'],['old','Old → New'],['wt-lo','Weight: Low → High'],['wt-hi','Weight: High → Low']])}
     <button type="button" class="btn btn-sec btn-sm" style="margin:14px 0 0" data-action="select-all-tags"${L.length ? '' : ' disabled'}>${allOnDateChecked && L.length ? ICONS.check + ' All Selected (' + L.length + ')' : 'Select All (' + L.length + ')'}</button>
     ${selCount > 0 ? `<button type="button" class="btn btn-sec btn-sm" style="margin:14px 0 0" data-action="clear-tag-sel">Clear (${selCount})</button>` : ''}
-  </div></div>
+  </div>${q ? `<div class="mut small mt4">Showing <b>${L.length}</b> of ${allOnDate.length} tag(s) matching “${esc(q)}”.</div>` : ''}</div>
   ${selCount > 0 ? `<div class="lbl-sel-bar"><div><b>${selCount} tag(s) selected</b> <span class="mut small">— print or download (${w} × ${h} mm PDF / Excel .xlsx)</span></div><div class="flex" style="flex-wrap:wrap;gap:6px"><button type="button" class="btn btn-sec btn-sm" data-action="clear-tag-sel">Clear Selection</button><button type="button" class="btn btn-sec btn-sm" data-action="dl-tags-pdf">${ICONS.dl} Download PDF (${selCount})</button><button type="button" class="btn btn-sec btn-sm" data-action="dl-tags-xlsx">${ICONS.dl} Download Excel (${selCount})</button><button type="button" class="btn btn-gold btn-sm" data-action="print-sel-tags">${ICONS.print} Print All ${selCount} Labels</button></div></div>` : ''}
   <div class="card wrap"><table>
     <thead><tr><th><input type="checkbox" class="tag-chk" data-change="toggle-all-tags" aria-label="Select all shown tags"${allOnDateChecked ? ' checked' : ''}></th><th>Tag</th><th>Piece</th><th class="num">Pcs</th><th class="num">Gms</th><th class="num">Buy %</th><th class="num">Sell %</th><th>Dealer</th><th class="num">Actions</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="9" class="mut">No tags on this date.</td></tr>'}</tbody>
+    <tbody>${rows || `<tr><td colspan="9" class="mut">${q ? 'No tags match your search.' : 'No tags on this date.'}</td></tr>`}</tbody>
   </table></div>`;
 }
 
@@ -4725,6 +4990,149 @@ function saveTag() {
   if (s.dealer && s.dpure) { const h = dealerHold(s.dealer); h.bal = round3(n(h.bal) - s.dpure); }
   audit(`Edited tag ${s.code}: ${diff || 'no field changes'}`, 'tag'); editTag = '';
   toast(`Tag ${s.code} updated.`, 'ok'); render();
+}
+function downloadBulkTagTemplate() {
+  const headers = ['Piece Name', 'Pieces', 'Weight g', 'Buy Touch %', 'Sale / Give Touch %', 'Dealer (Optional)'];
+  const colWidths = [28, 10, 13, 14, 21, 22];
+  const colStyles = [5, 2, 3, 4, 4, 5];
+  exportXLSX('SRI_MBS_CHAINS_bulk_tag_format.xlsx', 'Tags', headers, [], colWidths, colStyles, 100);
+}
+function parseBulkNum(v) {
+  const s = String(v ?? '').trim().replace(/,/g, '').replace(/(?:\s*%|\s*(?:grams?|gms?|g))$/i, '').trim();
+  if (!s) return NaN;
+  const x = Number(s);
+  return Number.isFinite(x) ? x : NaN;
+}
+function prepareBulkTagRows(rawRows) {
+  const nonEmpty = (rawRows || []).filter(r => Array.isArray(r) && r.some(v => String(v ?? '').trim() !== ''));
+  if (!nonEmpty.length) return [];
+  const first = nonEmpty[0].map(v => String(v ?? '').trim());
+  const looksHeader = first.some(h => /piece|item|desc|name|weight|\bwt\b|\bgms?\b|gram|buy|purchase|sale|give|sell|dealer|party|\bpcs\b|\bpieces\b|qty/i.test(h));
+  const map = { desc: 0, pcs: 1, gms: 2, pt: 3, st: 4, dealer: 5 };
+  let startIdx = 0;
+  if (looksHeader) {
+    startIdx = 1;
+    const found = {};
+    first.forEach((h, i) => {
+      if (found.pcs == null && /\bpcs\b|\bpieces\b|\bqty\b|count/i.test(h)) found.pcs = i;
+      else if (found.dealer == null && /dealer|party|supplier|vendor|\bfrom\b/i.test(h)) found.dealer = i;
+      else if (found.gms == null && /weight|\bwt\b|\bgms?\b|gram/i.test(h)) found.gms = i;
+      else if (found.pt == null && /buy|purchase|\bpur\b/i.test(h)) found.pt = i;
+      else if (found.st == null && /sale|give|sell/i.test(h)) found.st = i;
+      else if (found.desc == null && /piece|item|desc|name/i.test(h)) found.desc = i;
+    });
+    if (Object.keys(found).length >= 2) {
+      map.desc = found.desc != null ? found.desc : 0;
+      map.pcs = found.pcs != null ? found.pcs : -1;
+      map.gms = found.gms != null ? found.gms : -1;
+      map.pt = found.pt != null ? found.pt : -1;
+      map.st = found.st != null ? found.st : -1;
+      map.dealer = found.dealer != null ? found.dealer : -1;
+    }
+  }
+  const out = [];
+  for (let i = startIdx; i < nonEmpty.length && out.length < MAX_BULK_TAGS; i++) {
+    const r = nonEmpty[i];
+    const rowNo = i + 1;
+    const get = ci => (ci >= 0 && ci < r.length ? String(r[ci] ?? '').trim() : '');
+    const rawDesc = get(map.desc).replace(/^'(?=[=+\-@])/, '');
+    const rawPcs = get(map.pcs);
+    const rawGms = get(map.gms);
+    const rawPt = get(map.pt);
+    const rawSt = get(map.st);
+    const rawDealer = get(map.dealer).replace(/^'(?=[=+\-@])/, '');
+    if (!rawDesc && !rawGms && !rawPt && !rawSt && !rawDealer) continue;
+    const desc = clean(rawDesc, 120);
+    const pcsNum = rawPcs === '' ? 1 : parseBulkNum(rawPcs);
+    const gmsNum = parseBulkNum(rawGms);
+    const ptNum = parseBulkNum(rawPt);
+    const stNum = parseBulkNum(rawSt);
+    const errs = [];
+    if (!desc) errs.push('Piece name missing');
+    if (!Number.isInteger(pcsNum) || pcsNum < 1) errs.push('Pieces must be ≥1');
+    if (!Number.isFinite(gmsNum) || !(round3(gmsNum) > 0)) errs.push('Weight must be >0');
+    if (!Number.isFinite(ptNum) || !(ptNum > 0 && ptNum <= MAX_TOUCH)) errs.push(`Buy % (0–${MAX_TOUCH})`);
+    if (!Number.isFinite(stNum) || !(stNum > 0 && stNum <= MAX_TOUCH)) errs.push(`Give % (0–${MAX_TOUCH})`);
+    out.push({
+      rowNo, desc, pcs: Number.isInteger(pcsNum) && pcsNum >= 1 ? pcsNum : 0,
+      gms: Number.isFinite(gmsNum) ? round3(gmsNum) : 0,
+      pt: Number.isFinite(ptNum) ? +ptNum.toFixed(2) : 0,
+      st: Number.isFinite(stNum) ? +stNum.toFixed(2) : 0,
+      dealer: clean(rawDealer, 60),
+      rawPcs, rawGms, rawPt, rawSt,
+      err: errs.join('; ')
+    });
+  }
+  return out;
+}
+async function handleBulkTagFile(inputEl) {
+  if (requireAuth()) { inputEl.value = ''; return; }
+  const f = inputEl && inputEl.files && inputEl.files[0];
+  if (!f) return;
+  if (inputEl) inputEl.value = '';
+  if (f.size > MAX_BACKUP_BYTES) return toast('File exceeds 5 MB limit.', 'err');
+  try {
+    let rawRows;
+    if (/\.xlsx$/i.test(f.name || '')) {
+      rawRows = await parseXLSXRows(await f.arrayBuffer());
+    } else if (/\.(csv|txt|tsv)$/i.test(f.name || '')) {
+      rawRows = parseCSVRows(await f.text());
+    } else {
+      return toast('Upload an Excel (.xlsx) or CSV (.csv) file using the Bulk Tag Format.', 'err');
+    }
+    const rows = prepareBulkTagRows(rawRows);
+    if (!rows.length) return toast('No tag rows found. Fill rows below the header and upload again.', 'err');
+    bulkTagDraft = { filename: clean(f.name, 80), rows, autoSelect: true };
+    const validCount = rows.filter(r => !r.err).length;
+    const errCount = rows.length - validCount;
+    toast(`Loaded ${validCount} valid tag(s)` + (errCount ? `, ${errCount} error(s) — check preview below.` : '. Click Generate Tags to create.'), errCount ? 'info' : 'ok');
+    render();
+  } catch (err) {
+    console.error('Bulk tag upload error:', err);
+    toast('Could not read file: ' + ((err && err.message) || err), 'err');
+  }
+}
+function commitBulkTags() {
+  if (requireAuth()) return;
+  if (!bulkTagDraft || !Array.isArray(bulkTagDraft.rows)) return;
+  const valid = bulkTagDraft.rows.filter(r => !r.err);
+  if (!valid.length) return toast('No valid rows to generate.', 'err');
+  const dt = today();
+  const baseTs = Date.now();
+  let firstCode = '', lastCode = '', totPcs = 0, totWt = 0;
+  const shouldSel = !!bulkTagDraft.autoSelect;
+  if (shouldSel) selTags.clear();
+  for (let i = 0; i < valid.length; i++) {
+    const r = valid[i];
+    D.tagN = (D.tagN || 0) + 1;
+    const code = 'TG' + String(D.tagN).padStart(5, '0');
+    if (!firstCode) firstCode = code;
+    lastCode = code;
+    const dpure = round3(pureOf(r.gms, r.pt));
+    D.stock.unshift({
+      code, desc: r.desc, den: '', fq: 0, h: 0, j: r.pt / 100,
+      aq: r.pcs, aw: r.gms, sq: 0, sw: 0, xq: 0, xw: 0, pq: null,
+      st: r.st, dealer: r.dealer, tg: 1, prof: 0, created: dt,
+      pt: r.pt, dpure: r.dealer ? dpure : 0, _ts: baseTs + i
+    });
+    if (r.dealer) {
+      const h = dealerHold(r.dealer);
+      h.bal = round3(n(h.bal) - dpure);
+      D.rec.unshift([dt, h.name, 'Purchase tag ' + code, -dpure, r.desc + ' ' + f3(r.gms) + ' g @' + r.pt + '%', slugId('r', 'pt'), nextSeq()]);
+    }
+    if (shouldSel) selTags.add(code);
+    totPcs += r.pcs;
+    totWt += r.gms;
+  }
+  lblCode = lastCode;
+  tdate = dt;
+  tdateAll = false;
+  editTag = '';
+  q = '';
+  bulkTagDraft = null;
+  audit(`Bulk created ${valid.length} tags (${firstCode}–${lastCode}, ${totPcs} pcs, ${f3(totWt)} g)`, 'tag');
+  toast(`Generated ${valid.length} tag(s) (${firstCode}–${lastCode})` + (shouldSel ? ' — selected for Print / PDF.' : '.'), 'ok');
+  render();
 }
 function confirmDelTag(code) {
   if (requireManager('Only Admin, Owner, or Manager can delete tags.')) return;
@@ -5904,7 +6312,7 @@ function printSelectedTags() {
 }
 
 function getExportTagsList() {
-  const shown = tagsOn(tdate || today());
+  const shown = visibleTagsOn(tdate || today());
   if (selTags.size > 0) {
     const picked = shown.filter(s => selTags.has(s.code));
     const pickedCodes = new Set(picked.map(s => s.code));
@@ -6039,7 +6447,11 @@ document.addEventListener('click', ev => {
     case 'close-day': confirmCloseDay(); break;
     case 'new-tag': newTag(); break;
     case 'sel-lbl': lblCode = btn.dataset.code; render(); break;
-    case 'edit-tag': editTag = btn.dataset.code; render(); break;
+    case 'edit-tag':
+      editTag = btn.dataset.code;
+      render();
+      setTimeout(() => { const el = $('#eTn'); if (el) try { el.focus({ preventScroll: true }); } catch { el.focus(); } }, 0);
+      break;
     case 'save-tag': saveTag(); break;
     case 'cancel-tag': editTag = ''; render(); break;
     case 'del-tag': confirmDelTag(btn.dataset.code); break;
@@ -6055,15 +6467,19 @@ document.addEventListener('click', ev => {
     case 'print-label': printLabel(); break;
     case 'print-single-tag': printSingleTag(btn.dataset.code); break;
     case 'print-sel-tags': printSelectedTags(); break;
+    case 'clear-search': q = ''; render('qq'); break;
     case 'clear-tag-sel': selTags.clear(); render(); break;
     case 'select-all-tags': {
-      const L = tagsOn(tdate || today());
+      const L = visibleTagsOn(tdate || today());
       if (!L.length) return toast('No tags shown to select.', 'info');
       L.forEach(s => selTags.add(s.code));
       render(); break;
     }
     case 'dl-tags-pdf': downloadTagsPDF(getExportTagsList()); break;
     case 'dl-tags-xlsx': downloadTagsExcel(getExportTagsList()); break;
+    case 'dl-bulk-tag-tpl': downloadBulkTagTemplate(); break;
+    case 'commit-bulk-tags': commitBulkTags(); break;
+    case 'clear-bulk-tags': bulkTagDraft = null; render(); break;
     case 'save-sett': saveSett(); break;
     case 'promote-admin': handlePromoteLegacyOwner(); break;
     case 'add-email': addInvitedEmail(); break;
@@ -6203,11 +6619,13 @@ document.addEventListener('change', ev => {
       render(); break;
     }
     case 'toggle-all-tags': {
-      const d = tdate || today(), L = tagsOn(d);
+      const d = tdate || today(), L = visibleTagsOn(d);
       if (el.checked) L.forEach(s => selTags.add(s.code));
       else L.forEach(s => selTags.delete(s.code));
       render(); break;
     }
+    case 'upload-bulk-tags': handleBulkTagFile(el); break;
+    case 'toggle-bulk-autosel': if (bulkTagDraft) bulkTagDraft.autoSelect = !!el.checked; break;
     case 'change-user-role': handleChangeUserRole(el.dataset.user, el.value); break;
     case 'restore-file': {
       if (!canResetData()) { el.value = ''; return toast('Only Admin on the primary Google PC can import backups.', 'err'); }
