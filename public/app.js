@@ -768,6 +768,26 @@ let tab = 'bill';
 let q = '';
 let custFilter = '';
 let stockMode = 'all';
+let sorts = { bills: 'new', tags: 'new', stock: 'new', cust: 'new', pend: 'new', rec: 'new' };
+let edDealer = '';
+let tdateAll = false;
+let lastRecVoucher = null;
+
+function tsMs(x) {
+  if (!x || !x.updatedAt) return 0;
+  if (typeof x.updatedAt.toMillis === 'function') return x.updatedAt.toMillis();
+  if (typeof x.updatedAt.seconds === 'number') return x.updatedAt.seconds * 1000;
+  const parsed = Date.parse(String(x.updatedAt));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+function codeNum(code) {
+  const m = String(code || '').match(/(\d+)$/);
+  return m ? parseInt(m[1], 10) : 0;
+}
+function sortSelectHTML(view, opts) {
+  const cur = sorts[view] || 'new';
+  return `<label class="sort-wrap"><span>Sort</span><select class="sort-select" data-change="set-sort" data-view="${esc(view)}" aria-label="Sort ${esc(view)}">${opts.map(([v, l]) => `<option value="${esc(v)}"${cur === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+}
 let auditCat = 'all';
 let invNo = 0;
 let editNo = 0;
@@ -1150,24 +1170,24 @@ function applyRemoteCollection(colName, docs) {
   const map = {};
   if (colName === 'customers') {
     D.customers = docs.map(x => ({
-      _fid: x.fid || x._id, code: x.code || '', name: x.name || '', addr: x.addr || '',
+      _fid: x.fid || x._id, _ts: tsMs(x), code: x.code || '', name: x.name || '', addr: x.addr || '',
       city: x.city || '', pin: x.pin || '', phone: x.phone || '', bal: n(x.bal), yb: n(x.yb)
-    })).sort((a, b) => (a.code + a.name).localeCompare(b.code + b.name));
+    })).sort((a, b) => (b._ts - a._ts) || codeNum(b.code) - codeNum(a.code) || (b.code + b.name).localeCompare(a.code + a.name));
     D.customers.forEach(c => { map[c._fid] = { fid: c._fid, code: c.code, name: c.name, addr: c.addr, city: c.city, pin: c.pin, phone: c.phone, bal: c.bal, yb: c.yb }; });
   } else if (colName === 'pending') {
     D.pending = docs.map(x => ({
-      _fid: x.fid || x._id, code: x.code || '', name: x.name || '', rem: x.rem || '', yb: n(x.yb), bal: n(x.bal)
-    })).sort((a, b) => a.name.localeCompare(b.name));
+      _fid: x.fid || x._id, _ts: tsMs(x), code: x.code || '', name: x.name || '', rem: x.rem || '', yb: n(x.yb), bal: n(x.bal)
+    })).sort((a, b) => (b._ts - a._ts) || codeNum(b.code) - codeNum(a.code) || b.name.localeCompare(a.name));
     D.pending.forEach(p => { map[p._fid] = { fid: p._fid, code: p.code, name: p.name, rem: p.rem, yb: p.yb, bal: p.bal }; });
   } else if (colName === 'stock') {
     D.stock = docs.map(x => ({
-      _fid: x.fid || x._id, code: x.code || '', desc: x.desc || '', den: x.den || '',
+      _fid: x.fid || x._id, _ts: tsMs(x), code: x.code || '', desc: x.desc || '', den: x.den || '',
       fq: n(x.fq), h: n(x.h), j: n(x.j), aq: n(x.aq), aw: n(x.aw),
       sq: n(x.sq), sw: n(x.sw), xq: n(x.xq), xw: n(x.xw),
       pq: x.pq == null ? null : n(x.pq), st: x.st == null ? null : n(x.st),
       dealer: x.dealer || '', tg: n(x.tg), prof: n(x.prof), created: x.created || '',
       pt: x.pt == null ? null : n(x.pt), dpure: n(x.dpure)
-    })).sort((a, b) => a.code.localeCompare(b.code));
+    })).sort((a, b) => String(b.created || '').localeCompare(String(a.created || '')) || (b._ts - a._ts) || (codeNum(b.code) - codeNum(a.code)) || b.code.localeCompare(a.code));
     D.stock.forEach(s => {
       map[s._fid] = {
         fid: s._fid, code: s.code, desc: s.desc, den: s.den,
@@ -1799,7 +1819,7 @@ const TABS = [
   ['bill', 'Bill', 'bill'],
   ['bills', 'Bills', 'bills'],
   ['cust', 'Customers', 'cust'],
-  ['pend', 'Pending', 'pend'],
+  ['pend', 'Pending / Dealers', 'pend'],
   ['rec', 'Receipts', 'rec'],
   ['stock', 'Stock', 'stock'],
   ['tags', 'Tags', 'tags'],
@@ -2123,7 +2143,7 @@ function saveBill() {
   if (dr.newName) {
     const nm = clean(dr.newName, 80);
     h = D.pending.find(a => a.name.toLowerCase() === nm.toLowerCase());
-    if (!h) { h = { code: '', name: nm, rem: '', yb: 0, bal: 0 }; D.pending.push(h); }
+    if (!h) { h = { code: '', name: nm, rem: '', yb: 0, bal: 0, _ts: Date.now() }; D.pending.unshift(h); }
     hk = { kind: 'p', name: h.name };
   } else {
     h = HK(dr.hold);
@@ -2170,7 +2190,15 @@ function saveBill() {
 /* ---------- Bills & Dual Half-Page A4 Invoice ---------- */
 function vBills() {
   const own = canSeeProfit();
-  const list = D.bills.filter(b => hit(`${b.no} ${b.name} ${b.code} ${b.date}`));
+  const bSort = sorts.bills || 'new';
+  const list = D.bills.filter(b => hit(`${b.no} ${b.name} ${b.code} ${b.date}`)).slice().sort((a, b) => {
+    if (bSort === 'old') return n(a.no) - n(b.no);
+    if (bSort === 'amt-lo') return n(a.amt) - n(b.amt);
+    if (bSort === 'amt-hi') return n(b.amt) - n(a.amt);
+    if (bSort === 'pure-lo') return n(a.pure) - n(b.pure);
+    if (bSort === 'pure-hi') return n(b.pure) - n(a.pure);
+    return n(b.no) - n(a.no);
+  });
   const totPure = list.reduce((a, b) => a + n(b.pure), 0);
   const totProf = list.reduce((a, b) => a + n(b.prof), 0);
   const rows = list.map(b => `<tr>
@@ -2190,7 +2218,7 @@ function vBills() {
       <button type="button" class="btn btn-sm" data-action="go" data-tab="bill">${ICONS.plus} New Bill</button>
     </div>
   </div>
-  <div class="card"><input id="qq" placeholder="Search bill no, customer code, name, or date…" value="${esc(q)}" data-input="search"></div>
+  <div class="card"><div class="filter-bar"><input id="qq" placeholder="Search bill no, customer code, name, or date…" value="${esc(q)}" data-input="search">${sortSelectHTML('bills', [['new','New → Old'],['old','Old → New'],['amt-lo','Amount: Low → High'],['amt-hi','Amount: High → Low'],['pure-lo','Pure g: Low → High'],['pure-hi','Pure g: High → Low']])}</div></div>
   <div class="card wrap"><table>
     <thead><tr><th>No</th><th>Date</th><th>Customer</th><th class="num">Pure g</th>${own ? '<th class="num">Profit g</th>' : ''}<th class="num">Pending g</th><th class="num">Amount</th><th></th></tr></thead>
     <tbody>${rows || `<tr><td colspan="${own ? 8 : 7}" class="mut">No bills match your search.</td></tr>`}</tbody>
@@ -2284,7 +2312,14 @@ function confirmDelBill(no) {
 function vCust() {
   const c = edCust !== '' ? D.customers[+edCust] : null;
   const opts = '<option value="">+ New customer</option>' + D.customers.map((x, i) => `<option value="${i}"${String(i) === edCust ? ' selected' : ''}>${esc(x.code)} · ${esc(x.name)}</option>`).join('');
-  const filtered = D.customers.map((x, i) => [x, i]).filter(([x]) => hit(`${x.code} ${x.name} ${x.city} ${x.phone}`));
+  const cSort = sorts.cust || 'new';
+  const filtered = D.customers.map((x, i) => [x, i]).filter(([x]) => hit(`${x.code} ${x.name} ${x.city} ${x.phone}`)).sort(([a, ai], [b, bi]) => {
+    if (cSort === 'old') return (n(a._ts) - n(b._ts)) || (bi - ai);
+    if (cSort === 'bal-lo') return n(a.bal) - n(b.bal);
+    if (cSort === 'bal-hi') return n(b.bal) - n(a.bal);
+    if (cSort === 'az') return String(a.name).localeCompare(String(b.name));
+    return (n(b._ts) - n(a._ts)) || (ai - bi);
+  });
   const rows = filtered.map(([x, i]) => `<tr>
     <td><button type="button" class="table-link mono" data-action="to-bill" data-idx="${i}" title="Start a new bill">${esc(x.code)}</button></td>
     <td class="bold">${esc(x.name)}</td>
@@ -2316,7 +2351,7 @@ function vCust() {
       <button type="button" class="btn btn-sec" data-action="imp-cust">${ICONS.ul} Import Customers</button>
     </div>` : `<div class="card"><div class="card-hd"><h2 class="card-title">${ICONS.cust}Staff Access</h2></div><div class="mut">You can view, add, and edit customer details. Deleting customers and bulk import require Owner or Admin access.</div></div>`}
   </div>
-  <div class="card"><input id="qq" placeholder="Search code, name, city, or phone…" value="${esc(q)}" data-input="search"></div>
+  <div class="card"><div class="filter-bar"><input id="qq" placeholder="Search code, name, city, or phone…" value="${esc(q)}" data-input="search">${sortSelectHTML('cust', [['new','New → Old'],['old','Old → New'],['bal-lo','Pending: Low → High'],['bal-hi','Pending: High → Low'],['az','Name: A → Z']])}</div></div>
   <div class="card wrap"><table>
     <thead><tr><th>Code</th><th>Name</th><th>City</th><th>Phone</th><th class="num">Pending g</th><th></th></tr></thead>
     <tbody>${rows || '<tr><td colspan="6" class="mut">No customers found.</td></tr>'}</tbody>
@@ -2330,8 +2365,8 @@ function saveCust() {
   const v = { code, name, addr: clean($('#cad').value, 120), city: clean($('#ccy').value, 60), phone: clean($('#cph').value, 15) };
   if (!phoneOk(v.phone)) return toast('Phone must be 6–15 digits (spaces, + or - allowed).', 'err');
   const c = edCust !== '' ? D.customers[+edCust] : null;
-  if (c) { Object.assign(c, v); edCust = ''; audit(`Updated customer ${code} (${name})`, 'customer'); toast('Customer updated.', 'ok'); }
-  else { D.customers.push({ ...v, pin: '', bal: 0, yb: 0 }); audit(`Added customer ${code} (${name})`, 'customer'); toast('Customer added.', 'ok'); }
+  if (c) { Object.assign(c, v, { _ts: Date.now() }); edCust = ''; audit(`Updated customer ${code} (${name})`, 'customer'); toast('Customer updated.', 'ok'); }
+  else { D.customers.unshift({ ...v, pin: '', bal: 0, yb: 0, _ts: Date.now() }); audit(`Added customer ${code} (${name})`, 'customer'); toast('Customer added.', 'ok'); }
   render();
 }
 
@@ -2375,7 +2410,9 @@ function impCust() {
 /* ---------- Pending Accounts ---------- */
 function vPend() {
   const Y = h => n(h.yb);
-  const H = [...D.customers.map(c => [c, 'Customer']), ...D.pending.map(a => [a, 'Pending holder'])];
+  const dl = edDealer !== '' ? D.pending[+edDealer] : null;
+  const dlOpts = '<option value="">+ New dealer / holder</option>' + D.pending.map((x, i) => `<option value="${i}"${String(i) === edDealer ? ' selected' : ''}>${x.code ? esc(x.code) + ' · ' : ''}${esc(x.name)}</option>`).join('');
+  const H = [...D.customers.map((c, i) => [c, 'Customer', i]), ...D.pending.map((a, i) => [a, 'Dealer / Holder', i])];
   const active = H.filter(([h]) => Math.abs(n(h.bal)) > 1e-6 || Math.abs(Y(h)) > 1e-6);
   const theyNow = H.reduce((a, [h]) => a + Math.max(0, n(h.bal)), 0);
   const weNow = H.reduce((a, [h]) => a + Math.max(0, -n(h.bal)), 0);
@@ -2387,15 +2424,37 @@ function vPend() {
   const bought = R.filter(r => /^Purchase/.test(r[2])).reduce((a, r) => a - n(r[3]), 0);
   const billsAdded = D.bills.filter(b => b.date === t).reduce((a, b) => a + (n(b.bal) - n(b.prev)), 0);
   const manual = L.reduce((a, l) => a + n(l[2]), 0);
-  const rows = active.filter(([h]) => hit(h.name + ' ' + (h.code || ''))).map(([h, k]) => `<tr>
-    <td class="bold">${esc(h.name)} ${h.code ? `<span class="mono mut small">${esc(h.code)}</span>` : ''}</td>
+  const pSort = sorts.pend || 'new';
+  const sortedActive = active.filter(([h]) => hit(h.name + ' ' + (h.code || '') + ' ' + (h.rem || ''))).sort(([a, ak, ai], [b, bk, bi]) => {
+    if (pSort === 'old') return (n(a._ts) - n(b._ts)) || (bi - ai);
+    if (pSort === 'bal-lo') return n(a.bal) - n(b.bal);
+    if (pSort === 'bal-hi') return n(b.bal) - n(a.bal);
+    if (pSort === 'az') return String(a.name).localeCompare(String(b.name));
+    return (n(b._ts) - n(a._ts)) || (ak === bk ? ai - bi : (ak === 'Dealer / Holder' ? -1 : 1));
+  });
+  const rows = sortedActive.map(([h, k, idx]) => `<tr>
+    <td class="bold">${esc(h.name)} ${h.code ? `<span class="mono mut small">${esc(h.code)}</span>` : ''}${h.rem ? `<div class="mut small">${esc(h.rem)}</div>` : ''}</td>
     <td><span class="badge ${k === 'Customer' ? 'badge-gold' : 'badge-mut'}">${k}</span></td>
     <td class="num">${f3(Y(h))}</td>
     <td class="num ${cls(n(h.bal) - Y(h))}">${f3(n(h.bal) - Y(h))}</td>
     <td class="num bold ${cls(h.bal)}">${f3(h.bal)}</td>
+    <td class="num">${k === 'Dealer / Holder' ? `<button type="button" class="btn btn-sec btn-sm" data-action="pick-dealer-ed" data-idx="${idx}">Edit</button>` : ''}</td>
+  </tr>`).join('');
+  const dealerRows = D.pending.map((x, i) => [x, i]).filter(([x]) => hit(x.name + ' ' + (x.code || '') + ' ' + (x.rem || ''))).sort(([a, ai], [b, bi]) => {
+    if (pSort === 'old') return (n(a._ts) - n(b._ts)) || (bi - ai);
+    if (pSort === 'bal-lo') return n(a.bal) - n(b.bal);
+    if (pSort === 'bal-hi') return n(b.bal) - n(a.bal);
+    if (pSort === 'az') return String(a.name).localeCompare(String(b.name));
+    return (n(b._ts) - n(a._ts)) || (ai - bi);
+  }).map(([x, i]) => `<tr>
+    <td class="mono small">${esc(x.code || '—')}</td>
+    <td class="bold">${esc(x.name)}</td>
+    <td class="mut small">${esc(x.rem || '—')}</td>
+    <td class="num bold ${cls(x.bal)}">${f3(x.bal)}</td>
+    <td class="num"><button type="button" class="btn btn-sec btn-sm" data-action="pick-dealer-ed" data-idx="${i}">Edit</button></td>
   </tr>`).join('');
   return `<div class="page-head">
-    <div><h1 class="page-title">Pending Gold Accounts</h1><p class="page-sub">Yesterday baseline: ${esc(D.asOf)} · ${active.length} active account(s)</p></div>
+    <div><h1 class="page-title">Pending Accounts &amp; Dealers</h1><p class="page-sub">Yesterday baseline: ${esc(D.asOf)} · ${active.length} active balance(s) · ${D.pending.length} dealer(s)</p></div>
     <button type="button" class="btn btn-sec btn-sm" data-action="export-pend">${ICONS.dl} Export CSV</button>
   </div>
   <div class="kpi-grid">
@@ -2405,15 +2464,20 @@ function vPend() {
     <div class="kpi"><div class="kpi-label">Hand Pure in Shop</div><div class="kpi-val">${f3(D.hand || 0)} g</div><div class="kpi-sub">Available for return</div></div>
   </div>
   <div class="grid-2">
-    <div class="card">
-      <div class="card-hd"><h2 class="card-title">${ICONS.daily}Today Movement (${esc(t)})</h2></div>
-      <table class="summary-table">
-        <tr><td>New bill balances</td><td class="num ${cls(billsAdded)}">${f3(billsAdded)} g</td></tr>
-        <tr><td>Received from them</td><td class="num pos">${f3(recv)} g</td></tr>
-        <tr><td>Returned to dealers</td><td class="num">${f3(back)} g</td></tr>
-        <tr><td>New purchases owed</td><td class="num neg">${f3(bought)} g</td></tr>
-        <tr><td>Manual entries net</td><td class="num ${cls(manual)}">${f3(manual)} g</td></tr>
-      </table>
+    <div class="card card-gold">
+      <div class="card-hd"><h2 class="card-title">${ICONS.cust}${dl ? 'Edit Dealer / Holder' : 'Add Dealer / Holder'}</h2></div>
+      <select id="deSel" data-change="pick-dealer-ed-sel">${dlOpts}</select>
+      <div class="row">
+        <div><label class="fl" for="dc">Code (optional)</label><input id="dc" maxlength="32" placeholder="e.g. DL01" value="${esc(dl ? dl.code : '')}"></div>
+        <div><label class="fl" for="dnm">Dealer / Holder Name</label><input id="dnm" maxlength="120" placeholder="e.g. Sri Murugan Refiners" value="${esc(dl ? dl.name : '')}"></div>
+      </div>
+      <label class="fl" for="drem">Phone / Note / Address</label>
+      <input id="drem" maxlength="240" placeholder="Phone, city, or remark" value="${esc(dl ? dl.rem : '')}">
+      ${!dl ? `<label class="fl" for="dob">Opening Pending g (+ they owe us · − we owe them)</label><input id="dob" type="number" step="0.001" placeholder="0.000">` : `<div class="mut small mb8">Current balance: <b class="${cls(dl.bal)}">${f3(dl.bal)} g</b> (adjust via Receipts or Manual Entry)</div>`}
+      <div class="flex mt4">
+        <button type="button" class="btn" data-action="save-dealer">${dl ? 'Save Dealer' : 'Add Dealer'}</button>
+        ${dl && canManageData() ? `<button type="button" class="btn btn-danger btn-sm" data-action="del-dealer">${ICONS.trash} Delete</button>` : ''}
+      </div>
     </div>
     <div class="card">
       <div class="card-hd"><h2 class="card-title">${ICONS.pend}Manual Pending Entry</h2></div>
@@ -2426,15 +2490,76 @@ function vPend() {
       <button type="button" class="btn" data-action="post-pend">Post Entry</button>
     </div>
   </div>
-  <div class="card"><input id="qq" placeholder="Search pending accounts…" value="${esc(q)}" data-input="search"></div>
-  <div class="card wrap"><table>
-    <thead><tr><th>Name</th><th>Type</th><th class="num">Yesterday g</th><th class="num">Change g</th><th class="num">Total g</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="5" class="mut">No pending balances.</td></tr>'}</tbody>
+  <div class="card">
+    <div class="card-hd"><h2 class="card-title">${ICONS.daily}Today Movement (${esc(t)})</h2></div>
+    <table class="summary-table">
+      <tr><td>New bill balances</td><td class="num ${cls(billsAdded)}">${f3(billsAdded)} g</td></tr>
+      <tr><td>Received from them</td><td class="num pos">${f3(recv)} g</td></tr>
+      <tr><td>Returned to dealers</td><td class="num">${f3(back)} g</td></tr>
+      <tr><td>New purchases owed</td><td class="num neg">${f3(bought)} g</td></tr>
+      <tr><td>Manual entries net</td><td class="num ${cls(manual)}">${f3(manual)} g</td></tr>
+    </table>
+  </div>
+  <div class="card"><div class="filter-bar"><input id="qq" placeholder="Search dealers or pending accounts…" value="${esc(q)}" data-input="search">${sortSelectHTML('pend', [['new','New → Old'],['old','Old → New'],['bal-lo','Balance: Low → High'],['bal-hi','Balance: High → Low'],['az','Name: A → Z']])}</div></div>
+  <div class="card wrap"><div class="card-hd"><h2 class="card-title">All Saved Dealers / Holders (${D.pending.length})</h2></div><table>
+    <thead><tr><th>Code</th><th>Dealer Name</th><th>Phone / Note</th><th class="num">Balance g</th><th></th></tr></thead>
+    <tbody>${dealerRows || '<tr><td colspan="5" class="mut">No dealers added yet. Use "Add Dealer / Holder" above.</td></tr>'}</tbody>
+  </table></div>
+  <div class="card wrap"><div class="card-hd"><h2 class="card-title">Active Pending Balances (${active.length})</h2></div><table>
+    <thead><tr><th>Name</th><th>Type</th><th class="num">Yesterday g</th><th class="num">Change g</th><th class="num">Total g</th><th></th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="6" class="mut">No pending balances.</td></tr>'}</tbody>
   </table></div>
   <div class="card wrap"><div class="card-hd"><h2 class="card-title">Recent Manual Entries</h2></div><table>
     <thead><tr><th>Date</th><th>Who</th><th class="num">Change g</th><th>Note</th></tr></thead>
     <tbody>${(D.log || []).slice(0, 15).map(l => `<tr><td>${esc(l[0])}</td><td>${esc(l[1])}</td><td class="num ${cls(l[2])}">${f3(l[2])}</td><td>${esc(l[3])}</td></tr>`).join('') || '<tr><td colspan="4" class="mut">No entries yet.</td></tr>'}</tbody>
   </table></div>`;
+}
+
+function saveDealer() {
+  if (requireAuth()) return;
+  const code = clean($('#dc') ? $('#dc').value : '', 32);
+  const name = clean($('#dnm') ? $('#dnm').value : '', 120);
+  const rem = clean($('#drem') ? $('#drem').value : '', 240);
+  if (!name) return toast('Enter dealer / holder name.', 'err');
+  const dl = edDealer !== '' ? D.pending[+edDealer] : null;
+  if (dl) {
+    if (D.pending.some((x, i) => i !== +edDealer && x.name.toLowerCase() === name.toLowerCase())) {
+      return toast('Another dealer already has this name.', 'err');
+    }
+    Object.assign(dl, { code, name, rem, _ts: Date.now() });
+    edDealer = '';
+    audit(`Updated dealer ${name}${code ? ' (' + code + ')' : ''}`, 'pending');
+    toast(`Dealer "${name}" updated.`, 'ok');
+  } else {
+    if (D.pending.some(x => x.name.toLowerCase() === name.toLowerCase())) {
+      return toast('A dealer with this name already exists.', 'err');
+    }
+    const ob = round3(n($('#dob') ? $('#dob').value : 0));
+    D.pending.unshift({ code, name, rem, yb: ob, bal: ob, _ts: Date.now() });
+    audit(`Added dealer ${name}${code ? ' (' + code + ')' : ''}` + (ob ? ` (OB ${f3(ob)} g)` : ''), 'pending');
+    toast(`Dealer "${name}" added! You can now pick them in Tags, Pending & Receipts.`, 'ok');
+  }
+  render();
+}
+
+function confirmDelDealer() {
+  if (requireManager('Only Owner or Admin can delete dealers.')) return;
+  const dl = edDealer !== '' ? D.pending[+edDealer] : null;
+  if (!dl) return;
+  if (Math.abs(n(dl.bal)) > 1e-6) return toast('This dealer still has a pending balance. Clear it first.', 'err');
+  const idx = +edDealer;
+  openModal({
+    title: `Delete Dealer "${dl.name}"?`,
+    body: `Remove ${dl.name} from saved dealers? Past bills and receipts remain intact.`,
+    confirmText: 'Delete', danger: true,
+    onConfirm: () => {
+      if (requireManager('Only Owner or Admin can delete dealers.')) return;
+      const target = D.pending[idx]; if (!target) return closeModal();
+      D.pending.splice(idx, 1); edDealer = '';
+      audit(`Deleted dealer ${target.name}`, 'pending');
+      toast('Dealer deleted.', 'ok'); closeModal(); render();
+    }
+  });
 }
 
 function postPend() {
@@ -2444,7 +2569,7 @@ function postPend() {
   const d = $('#pt').value === 'inc' ? g : -g;
   const nt = clean($('#pn').value, 120);
   h.bal = round3(n(h.bal) + d);
-  D.log.unshift([today(), h.name, round3(d), nt]);
+  D.log.unshift([today(), h.name, round3(d), nt, slugId('l', 'pend'), nextSeq()]);
   audit(`Pending entry ${h.name} ${d >= 0 ? '+' : ''}${f3(d)} g`, 'pending');
   toast(`${h.name}: pending now ${f3(h.bal)} g.`, 'ok');
   render();
@@ -2500,6 +2625,75 @@ function updateCashPreview() {
     `</div>`;
 }
 
+function metalVoucherHTML(v, copyLabel) {
+  const isRecv = v.kind === 'recv';
+  const isCash = v.kind === 'cash';
+  const title = isRecv ? 'METAL RECEIVED VOUCHER' : isCash ? 'CASH RECEIPT VOUCHER' : 'METAL RETURN / ISSUED VOUCHER';
+  const partyLabel = isRecv || isCash ? 'RECEIVED FROM' : 'ISSUED / RETURNED TO';
+  const sigLeft = isRecv || isCash ? 'Customer / Party signature' : 'Dealer / Receiver signature';
+  const balLabel = v.bal != null ? (n(v.bal) >= 0 ? 'Customer owes us (g)' : 'We owe party (g)') : '';
+  return `<div class="copy">
+    <div class="hd">
+      <div><b class="shop">${esc(D.set.name || 'SRI MBS CHAINS')}</b><br>${esc(D.set.addr || '')} ${D.set.phone ? '· Ph: ' + esc(D.set.phone) : ''}</div>
+      <div style="text-align:right"><b>${esc(title)}</b><br>${esc(copyLabel)}${v.ref ? ' · ' + esc(v.ref) : ''}</div>
+    </div>
+    <table>
+      <tr>
+        <td><b>${partyLabel}</b><br><span style="font-size:10pt;font-weight:700">${esc(v.name)}</span>${v.code ? ' · ' + esc(v.code) : ''}</td>
+        <td class="r">DATE <b>${esc(v.date)}</b>${v.time ? '<br>TIME ' + esc(v.time) : ''}</td>
+      </tr>
+    </table>
+    ${isCash ? `<table>
+      <tr><th>Description</th><th class="r">Amount ₹</th><th class="r">Rate ₹/g</th><th class="r">Pure Equivalent (g)</th></tr>
+      <tr><td>${esc(v.note || 'Cash received')}</td><td class="r"><b>${rs(v.amt || 0)}</b></td><td class="r">${v.rate ? rs(v.rate) : '—'}</td><td class="r"><b>${f3(Math.abs(n(v.pure)))}</b></td></tr>
+    </table>` : `<table>
+      <tr><th>Description</th><th class="r">Gross Weight (g)</th><th class="r">Touch %</th><th class="r">Pure Gold (g)</th></tr>
+      <tr><td>${esc(isRecv ? 'Pure / Metal received' : 'Pure / Metal returned to dealer')}${v.note ? ' — ' + esc(v.note) : ''}</td><td class="r">${v.gms ? f3(v.gms) : '—'}</td><td class="r">${v.touch ? esc(v.touch) + '%' : '—'}</td><td class="r"><b>${f3(Math.abs(n(v.pure)))}</b></td></tr>
+    </table>`}
+    ${(v.prev != null || v.bal != null) ? `<div class="cols"><div></div><div><table>
+      ${v.prev != null ? `<tr><td>Previous pending (g)</td><td class="r">${f3(v.prev)}</td></tr>` : ''}
+      <tr><td>${isRecv || isCash ? 'Less: received (g)' : 'Add: returned (g)'}</td><td class="r">${isRecv || isCash ? '−' : '+'}${f3(Math.abs(n(v.pure)))}</td></tr>
+      ${v.bal != null ? `<tr><th>Closing pending (g) · ${balLabel}</th><th class="r">${f3(v.bal)} g</th></tr>` : ''}
+    </table></div></div>` : ''}
+    ${v.note && !isCash ? `<div style="margin-top:2mm;font-size:8.5pt"><b>Note:</b> ${esc(v.note)}</div>` : ''}
+    <div class="sig"><span>${esc(sigLeft)}</span><span>For ${esc(D.set.name || 'SRI MBS CHAINS')} · Authorised signature</span></div>
+  </div>`;
+}
+
+function openMetalVoucher(v) {
+  if (!v) return;
+  const copy1 = v.kind === 'ret' ? 'Dealer copy' : 'Customer copy';
+  const html = `<div class="inv">${metalVoucherHTML(v, copy1)}${metalVoucherHTML(v, 'Shop copy')}</div>`;
+  const kindSlug = v.kind === 'recv' ? 'Metal_Received' : v.kind === 'cash' ? 'Cash_Receipt' : 'Metal_Return';
+  const title = v.kind === 'recv' ? `Metal Received — ${v.name}` : v.kind === 'cash' ? `Cash Receipt — ${v.name}` : `Metal Return — ${v.name}`;
+  openPrintPreview({
+    title,
+    filename: `SRI_MBS_${kindSlug}_${String(v.date || today())}.html`,
+    mode: 'invoice',
+    bodyHTML: html
+  });
+}
+
+function voucherFromRecRow(r) {
+  const date = r[0] || today(), name = r[1] || '', desc = String(r[2] || ''), chg = n(r[3]), note = r[4] || '';
+  const matchParty = D.customers.find(c => c.name === name) || D.pending.find(p => p.name === name);
+  const code = matchParty ? (matchParty.code || '') : '';
+  const mm = desc.match(/^(Metal|Return)\s+([0-9.]+)\s*g\s*@([0-9.]+)%/i);
+  if (mm) {
+    return {
+      kind: mm[1].toLowerCase() === 'return' ? 'ret' : 'recv',
+      date, name, code, gms: n(mm[2]), touch: n(mm[3]), pure: Math.abs(chg), note
+    };
+  }
+  const cm = desc.match(/^Amount\s+₹([0-9,]+)/i);
+  if (cm) {
+    return {
+      kind: 'cash', date, name, code, amt: n(cm[1].replace(/,/g, '')), pure: Math.abs(chg), note: desc + (note ? ' · ' + note : '')
+    };
+  }
+  return null;
+}
+
 function vRec() {
   const CB = cashBill ? D.bills.find(b => String(b.no) === String(cashBill)) : null;
   const KB = katBill ? D.bills.find(b => String(b.no) === String(katBill)) : null;
@@ -2507,14 +2701,12 @@ function vRec() {
     `<option value="${b.no}"${String(b.no) === String(sel) ? ' selected' : ''}>Bill #${b.no} · ${esc(b.name)} · ${esc(b.date)} · pending ${f3(b.bal)} g</option>`
   ).join('');
 
-  // Cash bill info (ONLY cash info — NEVER katcha table here)
   const cbPriorCash = CB ? cashBookingsOf(CB.no) : [];
   const cbInfo = CB ? `<div class="mut small mb8">Bill #${CB.no} pending: <b>${f3(CB.bal)} g</b>` +
     (CB.rate && CB.rate !== SET().rate ? ` · Bill rate: ${rs(CB.rate)}/g (using live ${rs(SET().rate)}/g)` : '') +
     (cbPriorCash.length ? `<br>Already cash-booked on Bill #${CB.no}: <b>${f3(cbPriorCash.reduce((a, x) => a + n(x.pure), 0))} g</b> (${cbPriorCash.map(x => `${esc(x.holder)}${x.amt ? ' ' + rs(x.amt) : ''}`).join(', ')})` : '') +
     `</div>` : '';
 
-  // Katcha bill details (ONLY inside Katcha Booking card)
   const kl = KB ? katLines(KB) : [];
   const existingKat = KB ? katBookingOf(KB.no) : null;
   const katTbl = KB ? (kl.length
@@ -2536,10 +2728,27 @@ function vRec() {
     </tr>`;
   }).join('');
 
-  const L = (D.rec || []).slice(0, 30).map(r => `<tr><td>${esc(r[0])}</td><td class="bold">${esc(r[1])}</td><td>${esc(r[2])}</td><td class="num ${cls(r[3])}">${f3(r[3])}</td><td>${esc(r[4])}</td></tr>`).join('');
+  const rSort = sorts.rec || 'new';
+  const recItems = (D.rec || []).map((r, i) => [r, i]).filter(([r]) => hit(`${r[0]} ${r[1]} ${r[2]} ${r[4]}`)).sort(([a, ai], [b, bi]) => {
+    if (rSort === 'old') return (n(a[6]) - n(b[6])) || (bi - ai);
+    if (rSort === 'lo') return Math.abs(n(a[3])) - Math.abs(n(b[3]));
+    if (rSort === 'hi') return Math.abs(n(b[3])) - Math.abs(n(a[3]));
+    return (n(b[6]) - n(a[6])) || (ai - bi);
+  }).slice(0, 80);
+  const L = recItems.map(([r, origIdx]) => {
+    const canPr = /^(Metal|Return|Amount ₹)/i.test(String(r[2] || ''));
+    return `<tr>
+      <td>${esc(r[0])}</td><td class="bold">${esc(r[1])}</td><td>${esc(r[2])}</td>
+      <td class="num ${cls(r[3])}">${f3(r[3])}</td><td>${esc(r[4])}</td>
+      <td class="num">${canPr ? `<button type="button" class="btn btn-gold btn-sm" data-action="print-rec-row" data-idx="${origIdx}">${ICONS.print} Print</button>` : ''}</td>
+    </tr>`;
+  }).join('');
   const R = D.lastRet;
-  const rcpt = R ? `<div id="rprint" class="card card-gold"><div class="card-hd"><h2 class="card-title">${ICONS.print}Latest Metal Return Receipt</h2><button type="button" class="btn btn-sec btn-sm noprint" data-action="print-doc" data-src="rprint">${ICONS.print} Print Receipt</button></div>
-    <table><tr><td>Date</td><td>${esc(R.date)}</td></tr><tr><td>Returned to</td><td class="bold">${esc(R.name)}</td></tr><tr><td>Gross gms</td><td class="num">${f3(R.gms)}</td></tr><tr><td>Touch %</td><td class="num">${esc(R.touch)}</td></tr><tr><td>Pure g returned</td><td class="num bold">${f3(R.pure)}</td></tr><tr><td>Pending with dealer after return</td><td class="num bold ${cls(R.bal)}">${f3(R.bal)} g</td></tr></table></div>` : '';
+  const MR = lastRecVoucher;
+  const recCard = MR ? `<div class="card card-gold"><div class="card-hd"><h2 class="card-title">${ICONS.print}Latest Metal Received Voucher</h2><button type="button" class="btn btn-gold btn-sm" data-action="print-last-rec">${ICONS.print} Print Voucher (A4)</button></div>
+    <table><tr><td>Date</td><td>${esc(MR.date)} · ${esc(MR.time || '')}</td></tr><tr><td>Received from</td><td class="bold">${esc(MR.name)}</td></tr><tr><td>Gross gms</td><td class="num">${f3(MR.gms)}</td></tr><tr><td>Touch %</td><td class="num">${esc(MR.touch)}%</td></tr><tr><td>Pure g received</td><td class="num bold pos">${f3(MR.pure)}</td></tr><tr><td>Closing pending</td><td class="num bold ${cls(MR.bal)}">${f3(MR.bal)} g</td></tr></table></div>` : '';
+  const rcpt = R ? `<div id="rprint" class="card card-gold"><div class="card-hd"><h2 class="card-title">${ICONS.print}Latest Metal Return / Issued Voucher</h2><button type="button" class="btn btn-gold btn-sm noprint" data-action="print-last-ret">${ICONS.print} Print Voucher (A4)</button></div>
+    <table><tr><td>Date</td><td>${esc(R.date)}</td></tr><tr><td>Returned / Issued to</td><td class="bold">${esc(R.name)}</td></tr><tr><td>Gross gms</td><td class="num">${f3(R.gms)}</td></tr><tr><td>Touch %</td><td class="num">${esc(R.touch)}%</td></tr><tr><td>Pure g returned</td><td class="num bold">${f3(R.pure)}</td></tr><tr><td>Pending with dealer after return</td><td class="num bold ${cls(R.bal)}">${f3(R.bal)} g</td></tr></table></div>` : '';
 
   return `<div class="page-head">
     <div><h1 class="page-title">Receipts, Cash &amp; Katcha Booking</h1><p class="page-sub">Live rate ${rs(SET().rate)}/g · Hand pure available: <b>${f3(D.hand || 0)} g</b></p></div>
@@ -2568,29 +2777,38 @@ function vRec() {
       <button type="button" class="btn btn-gold" data-action="katcha-book"${existingKat ? ' disabled' : ''}>${existingKat ? 'Katcha Already Booked' : 'Book Katcha'}</button>
     </div>
     <div class="card">
-      <div class="card-hd"><h2 class="card-title">${ICONS.plus}Metal Received</h2></div>
+      <div class="card-hd"><h2 class="card-title">${ICONS.plus}Metal Received (Customer → Shop)</h2></div>
       <label class="fl" for="rg">From</label><select id="rg">${holderOpts('')}</select>
       <div class="row"><div><label class="fl" for="rgw">Gross gms</label><input id="rgw" type="number" min="0.001" step="0.001" placeholder="0.000"></div><div><label class="fl" for="rgt">Touch %</label><input id="rgt" type="number" min="0.01" max="100" step="0.01" placeholder="99.5"></div></div>
       <label class="fl" for="rgn">Note</label><input id="rgn" placeholder="Metal description">
-      <button type="button" class="btn" data-action="rec-metal">Save Metal Received</button>
+      <div class="flex mt4">
+        <button type="button" class="btn" data-action="rec-metal">Save Metal Received</button>
+        <button type="button" class="btn btn-gold" data-action="rec-metal-print">${ICONS.print} Save &amp; Print</button>
+      </div>
     </div>
     <div class="card">
-      <div class="card-hd"><h2 class="card-title">${ICONS.pend}Return Metal to Dealer</h2></div>
+      <div class="card-hd"><h2 class="card-title">${ICONS.pend}Return / Give Metal to Dealer</h2></div>
       <label class="fl" for="rr">Dealer</label><select id="rr">${holderOpts('')}</select>
       <div class="row"><div><label class="fl" for="rrw">Gross gms</label><input id="rrw" type="number" min="0.001" step="0.001" placeholder="0.000"></div><div><label class="fl" for="rrt">Touch %</label><input id="rrt" type="number" min="0.01" max="100" step="0.01" placeholder="99.5"></div></div>
       <label class="fl" for="rrn">Note</label><input id="rrn" placeholder="Return note">
       <div class="mut small mb8">Hand pure available: <b>${f3(D.hand || 0)} g</b></div>
-      <button type="button" class="btn btn-sec" data-action="ret-metal">Save Return</button>
+      <div class="flex mt4">
+        <button type="button" class="btn btn-sec" data-action="ret-metal">Save Return</button>
+        <button type="button" class="btn btn-gold" data-action="ret-metal-print">${ICONS.print} Save &amp; Print</button>
+      </div>
     </div>
   </div>
-  ${rcpt}
+  ${(MR || R) ? `<div class="grid-2">${recCard}${rcpt}</div>` : ''}
   <div class="card wrap"><div class="card-hd"><h2 class="card-title">Refiner Bookings (Katcha &amp; Cash)</h2></div><table>
     <thead><tr><th>Date</th><th>Bill</th><th>Holder</th><th>Type</th><th class="num">Katcha g</th><th class="num">Cash ₹</th><th class="num">Pure booked g</th></tr></thead>
     <tbody>${bk || '<tr><td colspan="7" class="mut">No bookings yet.</td></tr>'}</tbody>
   </table></div>
+  <div class="card">
+    <div class="filter-bar"><input id="qq" placeholder="Search receipts, party, or note…" value="${esc(q)}" data-input="search">${sortSelectHTML('rec', [['new','New → Old'],['old','Old → New'],['lo','Pure g: Low → High'],['hi','Pure g: High → Low']])}</div>
+  </div>
   <div class="card wrap"><div class="card-hd"><h2 class="card-title">Recent Receipts &amp; Returns</h2></div><table>
-    <thead><tr><th>Date</th><th>Who</th><th>Type</th><th class="num">Change g</th><th>Note</th></tr></thead>
-    <tbody>${L || '<tr><td colspan="5" class="mut">No receipts yet.</td></tr>'}</tbody>
+    <thead><tr><th>Date</th><th>Who</th><th>Type</th><th class="num">Change g</th><th>Note</th><th class="num">Voucher</th></tr></thead>
+    <tbody>${L || '<tr><td colspan="6" class="mut">No receipts yet.</td></tr>'}</tbody>
   </table></div>`;
 }
 
@@ -2603,13 +2821,12 @@ function recAmt() {
   const bno = $('#rb').value, B = bno ? D.bills.find(b => String(b.no) === String(bno)) : null;
   const bk = HK($('#rk').value), nt = clean($('#rn').value, 120);
   if (bk && bk === h) return toast('Booking holder must be different from Paid by (or select no booking).', 'err');
-  // Cash booking ALWAYS converts the entered cash ₹ to pure gold — never uses katcha pure!
   const cashPure = round3(g);
   h.bal = round3(n(h.bal) - cashPure);
-  D.rec.unshift([today(), h.name, 'Amount ₹' + Math.round(amt) + (bno ? ' for bill ' + bno : ''), -cashPure, nt]);
+  D.rec.unshift([today(), h.name, 'Amount ₹' + Math.round(amt) + (bno ? ' for bill ' + bno : ''), -cashPure, nt, slugId('r', 'cash'), nextSeq()]);
   if (bk && cashPure > 0) {
     bk.bal = round3(n(bk.bal) + cashPure);
-    D.rec.unshift([today(), bk.name, (B ? 'Cash booked for bill ' + B.no : 'Cash booked') + ' from ' + h.name, cashPure, '₹' + Math.round(amt) + ' @₹' + rate + '/g']);
+    D.rec.unshift([today(), bk.name, (B ? 'Cash booked for bill ' + B.no : 'Cash booked') + ' from ' + h.name, cashPure, '₹' + Math.round(amt) + ' @₹' + rate + '/g', slugId('r', 'cb'), nextSeq()]);
     (D.bookings = D.bookings || []).unshift({ date: today(), bill: B ? B.no : '', holder: bk.name, gms: 0, amt: Math.round(amt), pure: cashPure, kind: 'cash' });
   }
   audit(`Amount ₹${Math.round(amt)} received from ${h.name} (−${f3(cashPure)} g)` + (bk ? `; cash booked with ${bk.name} (+${f3(cashPure)} g)` : ''), 'receipt');
@@ -2627,36 +2844,52 @@ function katchaBook() {
   if (katBookingOf(B.no)) return toast('Katcha for this bill is already booked.', 'err');
   const pure = katPureOf(B), gms = katGmsOf(B);
   bk.bal = round3(n(bk.bal) + pure);
-  D.rec.unshift([today(), bk.name, 'Katcha booked for bill ' + B.no, pure, 'Katcha ' + f3(gms) + ' g']);
+  D.rec.unshift([today(), bk.name, 'Katcha booked for bill ' + B.no, pure, 'Katcha ' + f3(gms) + ' g', slugId('r', 'kb'), nextSeq()]);
   (D.bookings = D.bookings || []).unshift({ date: today(), bill: B.no, holder: bk.name, gms, amt: 0, pure, kind: 'katcha' });
   audit(`Katcha booked bill #${B.no} (${f3(pure)} g) with ${bk.name}`, 'receipt');
   toast(`${bk.name}: booked ${f3(pure)} g katcha pure for bill #${B.no}.`, 'ok');
   katBill = ''; recDraft.kh = '';
   render();
 }
-function recMetal() {
+function recMetal(printAfter = false) {
   if (requireAuth()) return;
   const h = HK($('#rg').value), gw = n($('#rgw').value), t = n($('#rgt').value);
   if (!h || !(gw > 0) || !(t > 0 && t <= 100)) return toast('Choose who gave metal, enter positive grams, and touch between 0 and 100%.', 'err');
   const pure = round3(pureOf(gw, t));
-  h.bal = round3(n(h.bal) - pure);
+  const prev = n(h.bal);
+  const note = clean($('#rgn').value, 120);
+  h.bal = round3(prev - pure);
   D.hand = round3(n(D.hand) + pure);
-  D.rec.unshift([today(), h.name, 'Metal ' + f3(gw) + ' g @' + t + '%', -pure, clean($('#rgn').value, 120)]);
+  D.rec.unshift([today(), h.name, 'Metal ' + f3(gw) + ' g @' + t + '%', -pure, note, slugId('r', 'mr'), nextSeq()]);
+  lastRecVoucher = {
+    kind: 'recv', date: today(), time: new Date().toTimeString().slice(0, 5),
+    name: h.name, code: h.code || '', gms: gw, touch: t, pure, prev, bal: h.bal, note
+  };
   audit(`Metal received from ${h.name}: ${f3(gw)} g @${t}% (${f3(pure)} g pure)`, 'receipt');
-  toast(`${h.name}: pending ${f3(h.bal)} g. Hand pure ${f3(D.hand)} g.`, 'ok'); render();
+  toast(`${h.name}: pending ${f3(h.bal)} g. Hand pure ${f3(D.hand)} g.`, 'ok');
+  render();
+  if (printAfter) openMetalVoucher(lastRecVoucher);
 }
-function retMetal() {
+function retMetal(printAfter = false) {
   if (requireAuth()) return;
   const h = HK($('#rr').value), gw = n($('#rrw').value), t = n($('#rrt').value);
   if (!h || !(gw > 0) || !(t > 0 && t <= 100)) return toast('Choose dealer, enter positive grams, and touch between 0 and 100%.', 'err');
   const pure = round3(pureOf(gw, t));
   if (pure > n(D.hand) + 1e-6) return toast('Hand pure is not enough for this return.', 'err');
-  h.bal = round3(n(h.bal) + pure);
+  const prev = n(h.bal);
+  const note = clean($('#rrn').value, 120);
+  h.bal = round3(prev + pure);
   D.hand = round3(Math.max(0, n(D.hand) - pure));
-  D.rec.unshift([today(), h.name, 'Return ' + f3(gw) + ' g @' + t + '%', pure, clean($('#rrn').value, 120)]);
+  D.rec.unshift([today(), h.name, 'Return ' + f3(gw) + ' g @' + t + '%', pure, note, slugId('r', 'rt'), nextSeq()]);
   D.lastRet = { date: today(), name: h.name, gms: gw, touch: t, pure, bal: h.bal };
+  const voucher = {
+    kind: 'ret', date: today(), time: new Date().toTimeString().slice(0, 5),
+    name: h.name, code: h.code || '', gms: gw, touch: t, pure, prev, bal: h.bal, note
+  };
   audit(`Returned ${f3(gw)} g @${t}% (${f3(pure)} g pure) to ${h.name}`, 'receipt');
-  toast(`Return saved. ${h.name}: pending ${f3(h.bal)} g.`, 'ok'); render();
+  toast(`Return saved. ${h.name}: pending ${f3(h.bal)} g.`, 'ok');
+  render();
+  if (printAfter) openMetalVoucher(voucher);
 }
 
 /* ---------- Stock ---------- */
@@ -2665,12 +2898,20 @@ function vStock() {
   const sum = fn => D.stock.reduce((a, s) => a + fn(s), 0);
   const Y = sum(s => n(s.h) * n(s.j)), T = sum(s => bw(s) * n(s.j));
   const totProf = sum(s => n(s.prof));
+  const stSort = sorts.stock || 'new';
   const filtered = D.stock.map((s, i) => [s, i]).filter(([s]) => {
     if (!hit(s.code + ' ' + s.desc)) return false;
     if (stockMode === 'diff') return s.pq != null && s.pq - bq(s) !== 0;
     if (stockMode === 'tagged') return !!s.tg;
     if (stockMode === 'today') return n(s.aq) || n(s.sq) || n(s.xq);
     return true;
+  }).sort(([a, ai], [b, bi]) => {
+    if (stSort === 'old') return String(a.created || '').localeCompare(String(b.created || '')) || (n(a._ts) - n(b._ts)) || (codeNum(a.code) - codeNum(b.code)) || (bi - ai);
+    if (stSort === 'wt-lo') return bw(a) - bw(b);
+    if (stSort === 'wt-hi') return bw(b) - bw(a);
+    if (stSort === 'pcs-lo') return bq(a) - bq(b);
+    if (stSort === 'pcs-hi') return bq(b) - bq(a);
+    return String(b.created || '').localeCompare(String(a.created || '')) || (n(b._ts) - n(a._ts)) || (codeNum(b.code) - codeNum(a.code)) || (ai - bi);
   });
   const rows = filtered.map(([s]) => {
     const d = s.pq == null ? null : s.pq - bq(s);
@@ -2731,7 +2972,7 @@ function vStock() {
     ${own ? `<div class="card"><div class="card-hd"><h2 class="card-title">Delete Stock Item (Owner)</h2></div><div class="row-tight"><select id="dsi">${opts}</select><button type="button" class="btn btn-danger" data-action="stock-del">${ICONS.trash} Delete</button></div></div>` : ''}
   </div>
   <div class="card">
-    <div class="row-tight"><input id="qq" placeholder="Search stock code or description…" value="${esc(q)}" data-input="search"></div>
+    <div class="filter-bar"><input id="qq" placeholder="Search stock code or description…" value="${esc(q)}" data-input="search">${sortSelectHTML('stock', [['new','New → Old'],['old','Old → New'],['wt-lo','Weight: Low → High'],['wt-hi','Weight: High → Low'],['pcs-lo','Pcs: Low → High'],['pcs-hi','Pcs: High → Low']])}</div>
     <div class="chips mt8">
       ${[['all', 'All SKUs'], ['today', 'Moved today'], ['diff', 'Count mismatch'], ['tagged', 'Tagged items']].map(([m, l]) => `<button type="button" class="chip${stockMode === m ? ' on' : ''}" data-action="stock-mode" data-mode="${m}">${l}</button>`).join('')}
     </div>
@@ -2770,7 +3011,7 @@ function stockNew() {
   if (!desc) return toast('Enter the description.', 'err');
   if (qq < 0 || !Number.isInteger(qq) || ww < 0) return toast('Pieces (whole) and grams cannot be negative.', 'err');
   if (!(pt > 0 && pt <= 100)) return toast('Enter purity % between 0 and 100.', 'err');
-  D.stock.push({ code, desc, den: '', fq: 0, h: 0, j: pt / 100, aq: qq, aw: round3(ww), sq: 0, sw: 0, xq: 0, xw: 0, pq: null });
+  D.stock.unshift({ code, desc, den: '', fq: 0, h: 0, j: pt / 100, aq: qq, aw: round3(ww), sq: 0, sw: 0, xq: 0, xw: 0, pq: null, created: today(), _ts: Date.now() });
   audit(`New stock item: ${code} ${desc} (+${qq} pcs, ${f3(ww)} g)`, 'stock');
   toast('Item added to today\'s stock.', 'ok'); render();
 }
@@ -2978,11 +3219,20 @@ function updateLabelCssVars() {
   const st = document.getElementById('labelPageStyle');
   if (st) st.textContent = '';
 }
-function tagsOn(d) { return D.stock.filter(s => s.tg && (s.created || D.asOf) === d); }
-function curTag() { const L = tagsOn(tdate || today()); return L.find(x => x.code === lblCode) || L[L.length - 1] || null; }
+function tagsOn(d) {
+  const base = D.stock.filter(s => s.tg && (tdateAll || (s.created || D.asOf) === d));
+  const tSort = sorts.tags || 'new';
+  return base.slice().sort((a, b) => {
+    if (tSort === 'old') return String(a.created || '').localeCompare(String(b.created || '')) || (codeNum(a.code) - codeNum(b.code));
+    if (tSort === 'wt-lo') return n(a.aw) - n(b.aw);
+    if (tSort === 'wt-hi') return n(b.aw) - n(a.aw);
+    return String(b.created || '').localeCompare(String(a.created || '')) || (codeNum(b.code) - codeNum(a.code));
+  });
+}
+function curTag() { const L = tagsOn(tdate || today()); return L.find(x => x.code === lblCode) || L[0] || null; }
 function dealerHold(name) {
   let h = D.pending.find(a => a.name.toLowerCase() === name.toLowerCase());
-  if (!h) { h = { code: '', name, rem: '', yb: 0, bal: 0 }; D.pending.push(h); }
+  if (!h) { h = { code: '', name, rem: '', yb: 0, bal: 0, _ts: Date.now() }; D.pending.unshift(h); }
   return h;
 }
 function dealerRev(s) {
@@ -3499,7 +3749,7 @@ function vTags() {
       <label class="fl" for="tn">Piece Name (auto-resizes to fit label)</label><input id="tn" maxlength="120" placeholder="e.g. FANCE CHAIN">
       <div class="row"><div><label class="fl" for="tp">Pieces</label><input id="tp" type="number" min="1" step="1" value="1"></div><div><label class="fl" for="tg">Weight g</label><input id="tg" type="number" min="0.001" step="0.001" placeholder="0.000"></div></div>
       <div class="row"><div><label class="fl" for="tpt">Buy Touch %</label><input id="tpt" type="number" min="0.01" max="100" step="0.01" placeholder="91.6"></div><div><label class="fl" for="tst">Sale Touch %</label><input id="tst" type="number" min="0.01" max="100" step="0.01" placeholder="92.0"></div></div>
-      <label class="fl" for="td">Bought From (Dealer, optional)</label><input id="td" placeholder="Dealer name">
+      <label class="fl" for="td">Bought From (Dealer, optional — pick or type)</label><input id="td" list="dealerList" placeholder="Choose or type dealer name"><datalist id="dealerList">${D.pending.map(p => `<option value="${esc(p.name)}"></option>`).join('')}</datalist>
       <button type="button" class="btn" data-action="new-tag">${ICONS.tags} Create Tag &amp; Add Stock</button>
     </div>
     <div class="card">
@@ -3527,7 +3777,11 @@ function vTags() {
     </div>
   </div>
   ${edit}
-  <div class="card"><div class="row"><div><label class="fl" for="td2">Tags by Date</label><input type="date" id="td2" value="${esc(d)}" data-change="pick-tdate"></div></div></div>
+  <div class="card"><div class="filter-bar">
+    <div style="flex:1;min-width:160px"><label class="fl" for="td2" style="margin-bottom:2px">Tags by Date</label><input type="date" id="td2" value="${esc(d)}" data-change="pick-tdate" style="margin:0"${tdateAll ? ' disabled' : ''}></div>
+    <label class="check-row" style="margin:14px 4px 0"><input type="checkbox" data-change="toggle-tdate-all"${tdateAll ? ' checked' : ''}> All Dates</label>
+    ${sortSelectHTML('tags', [['new','New → Old'],['old','Old → New'],['wt-lo','Weight: Low → High'],['wt-hi','Weight: High → Low']])}
+  </div></div>
   ${selCount > 0 ? `<div class="lbl-sel-bar"><div><b>${selCount} tag(s) selected</b> <span class="mut small">— prints 1 label per page (${w} × ${h} mm PDF)</span></div><div class="flex"><button type="button" class="btn btn-sec btn-sm" data-action="clear-tag-sel">Clear Selection</button><button type="button" class="btn btn-gold btn-sm" data-action="print-sel-tags">${ICONS.print} Print All ${selCount} Labels</button></div></div>` : ''}
   <div class="card wrap"><table>
     <thead><tr><th><input type="checkbox" class="tag-chk" data-change="toggle-all-tags" aria-label="Select all tags on this date"${allOnDateChecked ? ' checked' : ''}></th><th>Tag</th><th>Piece</th><th class="num">Pcs</th><th class="num">Gms</th><th class="num">Buy %</th><th class="num">Sell %</th><th>Dealer</th><th class="num">Actions</th></tr></thead>
@@ -3543,8 +3797,8 @@ function newTag() {
   D.tagN = (D.tagN || 0) + 1;
   const code = 'TG' + String(D.tagN).padStart(5, '0');
   const dpure = round3(pureOf(gms, pt));
-  D.stock.push({ code, desc, den: '', fq: 0, h: 0, j: pt / 100, aq: pcs, aw: gms, sq: 0, sw: 0, xq: 0, xw: 0, pq: null, st, dealer, tg: 1, prof: 0, created: today(), pt, dpure: dealer ? dpure : 0 });
-  if (dealer) { const h = dealerHold(dealer); h.bal = round3(n(h.bal) - dpure); D.rec.unshift([today(), h.name, 'Purchase tag ' + code, -dpure, desc + ' ' + f3(gms) + ' g @' + pt + '%']); }
+  D.stock.unshift({ code, desc, den: '', fq: 0, h: 0, j: pt / 100, aq: pcs, aw: gms, sq: 0, sw: 0, xq: 0, xw: 0, pq: null, st, dealer, tg: 1, prof: 0, created: today(), pt, dpure: dealer ? dpure : 0, _ts: Date.now() });
+  if (dealer) { const h = dealerHold(dealer); h.bal = round3(n(h.bal) - dpure); D.rec.unshift([today(), h.name, 'Purchase tag ' + code, -dpure, desc + ' ' + f3(gms) + ' g @' + pt + '%', slugId('r', 'pt'), nextSeq()]); }
   lblCode = code; tdate = today();
   audit(`Created tag ${code} (${desc}, ${pcs} pcs, ${f3(gms)} g)`, 'tag');
   toast(`Tag ${code} created and added to stock.`, 'ok'); render();
@@ -4085,7 +4339,7 @@ function confirmResetFresh() {
         D = freshData();
         D.set.name = activeShopMeta ? (D.set.name || 'SRI MBS CHAINS') : 'SRI MBS CHAINS';
         lastSyncedSnap = serializeLedger(D);
-        dr = emptyDraft(); invNo = 0; editNo = 0; edCust = ''; editTag = ''; selTags.clear();
+        dr = emptyDraft(); invNo = 0; editNo = 0; edCust = ''; edDealer = ''; editTag = ''; selTags.clear(); lastRecVoucher = null;
         toast('All entries cleared. Ready for fresh data entry!', 'ok');
         closeModal(); render();
       } catch (err) {
@@ -4495,8 +4749,16 @@ document.addEventListener('click', ev => {
     case 'post-pend': postPend(); break;
     case 'rec-amt': recAmt(); break;
     case 'katcha-book': katchaBook(); break;
-    case 'rec-metal': recMetal(); break;
-    case 'ret-metal': retMetal(); break;
+    case 'pick-dealer-ed': edDealer = btn.dataset.idx; render(); break;
+    case 'save-dealer': saveDealer(); break;
+    case 'del-dealer': confirmDelDealer(); break;
+    case 'rec-metal': recMetal(false); break;
+    case 'rec-metal-print': recMetal(true); break;
+    case 'ret-metal': retMetal(false); break;
+    case 'ret-metal-print': retMetal(true); break;
+    case 'print-last-rec': openMetalVoucher(lastRecVoucher); break;
+    case 'print-last-ret': if (D.lastRet) openMetalVoucher({ kind: 'ret', date: D.lastRet.date, name: D.lastRet.name, gms: D.lastRet.gms, touch: D.lastRet.touch, pure: D.lastRet.pure, bal: D.lastRet.bal }); break;
+    case 'print-rec-row': { const r = (D.rec || [])[+btn.dataset.idx]; const v = r ? voucherFromRecRow(r) : null; if (v) openMetalVoucher(v); else toast('No printable voucher for this row.', 'info'); break; }
     case 'stock-move': stockMove(); break;
     case 'stock-count': stockCount(); break;
     case 'stock-new': stockNew(); break;
@@ -4612,7 +4874,10 @@ document.addEventListener('change', ev => {
     case 'rec-field': { readRecDraft(); updateCashPreview(); break; }
     case 'pick-rdate': rdate = el.value; render(); break;
     case 'pick-rmonth': rmonth = el.value; render(); break;
-    case 'pick-tdate': tdate = el.value; render(); break;
+    case 'pick-tdate': tdate = el.value; tdateAll = false; render(); break;
+    case 'toggle-tdate-all': tdateAll = !!el.checked; render(); break;
+    case 'pick-dealer-ed-sel': edDealer = el.value; render(); break;
+    case 'set-sort': sorts[el.dataset.view] = el.value; render(); break;
     case 'lbl-pref': {
       saveLabelPrefs({
         sym: ($('#lblSym') ? $('#lblSym').value : 'qr'),
