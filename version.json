@@ -1,5 +1,5 @@
 {
-  "version": "2.9.0",
+  "version": "2.10.0",
   "updated": "2026-12-29",
-  "notes": "Full-width desktop layout (removed left/right margins), 1-click Select All Tags, and direct PDF + real Excel (.xlsx) tag downloads"
+  "notes": "Create Tag piece-name auto-fill (all fields except weight) and support for Buy / Sale (Give) Touch % above 100% (up to 200%) across Tags, Billing, and Cloud Sync"
 }

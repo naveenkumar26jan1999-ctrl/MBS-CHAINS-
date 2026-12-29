@@ -6,6 +6,7 @@ const LOGO_DATA = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALIAAADwCAYAAAC
 const THEME_KEY = 'smbs-theme';
 const MAX_BACKUP_BYTES = 5 * 1024 * 1024;
 const MAX_ITEMS_PER_BILL = 100;
+const MAX_TOUCH = 200;
 const MAX_IMPORT_ROWS = 500;
 const KL = [['Katcha gold', 0], ['Katcha gold', 0.25], ['Katcha gold', 0.25], ['PURE', 0]];
 const GOOGLE_G_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.56-5.17 3.56-8.83z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.88-3c-1.07.72-2.45 1.15-4.05 1.15-3.12 0-5.76-2.1-6.7-4.94H1.3v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.3 14.31A7.2 7.2 0 0 1 4.92 12c0-.8.14-1.58.38-2.31V6.59H1.3A12 12 0 0 0 0 12c0 1.94.46 3.77 1.3 5.41l4-3.1z"/><path fill="#EA4335" d="M12 4.75c1.76 0 3.34.6 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.3 6.59l4 3.1C6.24 6.85 8.88 4.75 12 4.75z"/></svg>';
@@ -988,7 +989,7 @@ let loginFails = 0;
 let loginLockUntil = 0;
 const SESSION_KEY = 'SMBS_USER_SESSION_V1';
 const PBKDF2_ITERS = 150000;
-const APP_VERSION = '2.9.0';
+const APP_VERSION = '2.10.0';
 const APP_UPDATED = '2026-12-29';
 let cloudInfo = { projectId: '', firestoreDatabaseId: '', authDomain: '' };
 let syncState = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
@@ -1371,15 +1372,15 @@ function serializeLedger(d) {
     stock[fid] = {
       fid, code: strCap(s.code, 40) || 'SKU', desc: strCap(s.desc, 120) || 'Item',
       den: strCap(s.den, 40),
-      fq: Math.max(0, Math.round(n(s.fq))), h: Math.max(0, n(s.h)), j: Math.max(0, Math.min(1, n(s.j))),
+      fq: Math.max(0, Math.round(n(s.fq))), h: Math.max(0, n(s.h)), j: Math.max(0, Math.min(MAX_TOUCH / 100, n(s.j))),
       aq: Math.max(0, Math.round(n(s.aq))), aw: Math.max(0, n(s.aw)),
       sq: Math.max(0, Math.round(n(s.sq))), sw: Math.max(0, n(s.sw)),
       xq: Math.max(0, Math.round(n(s.xq))), xw: Math.max(0, n(s.xw)),
       pq: s.pq == null ? null : Math.max(0, Math.round(n(s.pq))),
-      st: s.st == null ? null : Math.max(0, Math.min(100, n(s.st))),
+      st: s.st == null ? null : Math.max(0, Math.min(MAX_TOUCH, n(s.st))),
       dealer: strCap(s.dealer, 120), tg: n(s.tg) ? 1 : 0, prof: n(s.prof),
       created: dateOk(s.created) ? s.created : '',
-      pt: s.pt == null ? null : Math.max(0, Math.min(100, n(s.pt))),
+      pt: s.pt == null ? null : Math.max(0, Math.min(MAX_TOUCH, n(s.pt))),
       dpure: Math.max(0, n(s.dpure))
     };
   });
@@ -2562,10 +2563,10 @@ function vBill() {
   const own = canSeeProfit();
   const rows = dr.items.map((it, i) => `<tr>
     <td class="mut">${i + 1}</td>
-    <td><input id="d${i}" class="desc-in" value="${esc(it.desc)}" placeholder="Chain description" data-input="calc">${it.tag ? `<div class="badge badge-gold mt4">${ICONS.tags}${esc(it.tag)}</div>` : ''}${own ? `<div class="flex mt4" style="gap:4px"><span class="mut small">Buy %:</span><input id="bp${i}" type="number" min="0" max="100" step="0.01" value="${it.pt != null ? esc(it.pt) : ''}" placeholder="opt" style="width:78px;min-width:64px;min-height:28px;padding:3px 6px;font-size:12px" data-input="calc"></div>` : ''}</td>
+    <td><input id="d${i}" class="desc-in" value="${esc(it.desc)}" placeholder="Chain description" data-input="calc">${it.tag ? `<div class="badge badge-gold mt4">${ICONS.tags}${esc(it.tag)}</div>` : ''}${own ? `<div class="flex mt4" style="gap:4px"><span class="mut small">Buy %:</span><input id="bp${i}" type="number" min="0" max="${MAX_TOUCH}" step="0.01" value="${it.pt != null ? esc(it.pt) : ''}" placeholder="opt" style="width:78px;min-width:64px;min-height:28px;padding:3px 6px;font-size:12px" data-input="calc"></div>` : ''}</td>
     <td><input id="p${i}" type="number" min="0" step="1" value="${esc(it.pcs)}" placeholder="0" data-input="calc"></td>
     <td><input id="g${i}" type="number" min="0" step="0.001" value="${esc(it.gms)}" placeholder="0.000" data-input="calc"></td>
-    <td><input id="t${i}" type="number" min="0" max="100" step="0.01" value="${esc(it.t)}" placeholder="91.6" data-input="calc"></td>
+    <td><input id="t${i}" type="number" min="0" max="${MAX_TOUCH}" step="0.01" value="${esc(it.t)}" placeholder="91.6" data-input="calc"></td>
     <td class="num bold" id="pu${i}">0.000</td>
     <td class="num mut" id="hc${i}">0</td>
     <td>${dr.items.length > 1 ? `<button type="button" class="btn btn-ghost btn-sm" data-action="rm-row" data-idx="${i}" title="Remove row" aria-label="Remove row ${i + 1}">×</button>` : ''}</td>
@@ -2734,8 +2735,8 @@ function validateBill() {
     const g = n(it.gms), p = n(it.pcs), t = n(it.t);
     if (g < 0 || p < 0 || t < 0) return 'Pieces, grams, and touch cannot be negative.';
     if (!Number.isInteger(p)) return 'Pieces must be whole numbers.';
-    if (t > 100) return 'Touch % cannot exceed 100.';
-    if (it.pt != null && (n(it.pt) <= 0 || n(it.pt) > 100)) return 'Buy touch % must be between 0 and 100 (or leave blank).';
+    if (t > MAX_TOUCH) return `Touch % cannot exceed ${MAX_TOUCH}.`;
+    if (it.pt != null && (n(it.pt) <= 0 || n(it.pt) > MAX_TOUCH)) return `Buy touch % must be between 0 and ${MAX_TOUCH} (or leave blank).`;
     if (g > 0 && !(t > 0)) return 'Enter touch % for ' + (it.desc || 'an item') + '.';
     if (it.tag && p > 0) tagUse[it.tag] = (tagUse[it.tag] || 0) + p;
   }
@@ -3895,6 +3896,59 @@ function tagsOn(d) {
   });
 }
 function curTag() { const L = tagsOn(tdate || today()); return L.find(x => x.code === lblCode) || L[0] || null; }
+function normPieceName(s) {
+  return String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+function tagPieceTemplates() {
+  const arr = (D && Array.isArray(D.stock) ? D.stock : []).filter(s => s && String(s.desc || '').trim());
+  const sorted = arr.slice().sort((a, b) => {
+    const tgDiff = (b.tg ? 1 : 0) - (a.tg ? 1 : 0);
+    if (tgDiff) return tgDiff;
+    const dDiff = String(b.created || '').localeCompare(String(a.created || ''));
+    if (dDiff) return dDiff;
+    const tsDiff = n(b._ts) - n(a._ts);
+    if (tsDiff) return tsDiff;
+    return codeNum(b.code) - codeNum(a.code);
+  });
+  const seen = new Set();
+  const out = [];
+  for (const s of sorted) {
+    const k = normPieceName(s.desc);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(s);
+  }
+  return out;
+}
+function findLatestTagTemplate(rawName) {
+  const key = normPieceName(rawName);
+  if (!key) return null;
+  return tagPieceTemplates().find(s => normPieceName(s.desc) === key) || null;
+}
+function autoFillTagFromName(rawName) {
+  const hint = $('#tnAutoHint');
+  const t = findLatestTagTemplate(rawName);
+  if (!t) {
+    if (hint) hint.textContent = '';
+    return false;
+  }
+  const pcsVal = n(t.aq) >= 1 ? Math.round(n(t.aq)) : 1;
+  const bt = n(t.pt) > 0 ? n(t.pt) : n(t.j) * 100;
+  const st = n(t.st);
+  const tpEl = $('#tp'), tptEl = $('#tpt'), tstEl = $('#tst'), tdEl = $('#td');
+  if (tpEl) tpEl.value = String(pcsVal);
+  if (tptEl && bt > 0) tptEl.value = String(+bt.toFixed(2));
+  if (tstEl) tstEl.value = st > 0 ? String(+st.toFixed(2)) : '';
+  if (tdEl) tdEl.value = t.dealer ? String(t.dealer) : '';
+  if (hint) {
+    const parts = [`Pcs ${pcsVal}`];
+    if (bt > 0) parts.push(`Buy ${+bt.toFixed(2)}%`);
+    if (st > 0) parts.push(`Give ${+st.toFixed(2)}%`);
+    if (t.dealer) parts.push(t.dealer);
+    hint.textContent = `Auto-filled from ${t.code} (${parts.join(' · ')}) — enter Weight g`;
+  }
+  return true;
+}
 function dealerHold(name) {
   let h = D.pending.find(a => a.name.toLowerCase() === name.toLowerCase());
   if (!h) { h = { code: '', name, rem: '', yb: 0, bal: 0, _ts: Date.now() }; D.pending.unshift(h); }
@@ -4378,7 +4432,7 @@ function vTags() {
   const edit = et ? `<div class="card card-gold"><div class="card-hd"><h2 class="card-title">Edit Tag ${esc(et.code)}</h2></div>
     <label class="fl" for="eTn">Piece Name</label><input id="eTn" maxlength="120" value="${esc(et.desc)}">
     <div class="row"><div><label class="fl" for="eTp">Pieces</label><input id="eTp" type="number" min="1" step="1" value="${et.aq}"></div><div><label class="fl" for="eTg">Weight g</label><input id="eTg" type="number" min="0.001" step="0.001" value="${et.aw}"></div></div>
-    <div class="row"><div><label class="fl" for="eTpt">Purchase Touch %</label><input id="eTpt" type="number" min="0.01" max="100" step="0.01" value="${et.pt || +(et.j * 100).toFixed(2)}"></div><div><label class="fl" for="eTst">Sale Touch %</label><input id="eTst" type="number" min="0.01" max="100" step="0.01" value="${et.st}"></div></div>
+    <div class="row"><div><label class="fl" for="eTpt">Purchase / Buy Touch %</label><input id="eTpt" type="number" min="0.01" max="${MAX_TOUCH}" step="0.01" value="${et.pt || +(et.j * 100).toFixed(2)}"></div><div><label class="fl" for="eTst">Sale / Give Touch %</label><input id="eTst" type="number" min="0.01" max="${MAX_TOUCH}" step="0.01" value="${et.st}"></div></div>
     <div class="mut small mb8">Weight and pieces can only change before the tag is sold.</div>
     <div class="flex"><button type="button" class="btn" data-action="save-tag">Save Changes</button><button type="button" class="btn btn-sec" data-action="cancel-tag">Cancel</button></div></div>` : '';
   const rows = L.map(s => {
@@ -4416,9 +4470,10 @@ function vTags() {
   <div class="grid-2">
     <div class="card">
       <div class="card-hd"><h2 class="card-title">${ICONS.plus}Create Tag</h2></div>
-      <label class="fl" for="tn">Piece Name (auto-resizes to fit label)</label><input id="tn" maxlength="120" placeholder="e.g. FANCE CHAIN">
+      <label class="fl" for="tn">Piece Name (type/pick to auto-fill · auto-resizes on label)</label><input id="tn" maxlength="120" list="pieceNameList" autocomplete="off" data-input="tag-name-autofill" data-change="tag-name-autofill" placeholder="e.g. FANCE CHAIN"><datalist id="pieceNameList">${tagPieceTemplates().map(t => `<option value="${esc(t.desc)}"></option>`).join('')}</datalist>
+      <div id="tnAutoHint" class="small mut" style="min-height:16px;margin:-4px 0 6px"></div>
       <div class="row"><div><label class="fl" for="tp">Pieces</label><input id="tp" type="number" min="1" step="1" value="1"></div><div><label class="fl" for="tg">Weight g</label><input id="tg" type="number" min="0.001" step="0.001" placeholder="0.000"></div></div>
-      <div class="row"><div><label class="fl" for="tpt">Buy Touch %</label><input id="tpt" type="number" min="0.01" max="100" step="0.01" placeholder="91.6"></div><div><label class="fl" for="tst">Sale Touch %</label><input id="tst" type="number" min="0.01" max="100" step="0.01" placeholder="92.0"></div></div>
+      <div class="row"><div><label class="fl" for="tpt">Buy Touch %</label><input id="tpt" type="number" min="0.01" max="${MAX_TOUCH}" step="0.01" placeholder="91.6"></div><div><label class="fl" for="tst">Sale / Give Touch % (up to ${MAX_TOUCH}%)</label><input id="tst" type="number" min="0.01" max="${MAX_TOUCH}" step="0.01" placeholder="92.0"></div></div>
       <label class="fl" for="td">Bought From (Dealer, optional — pick or type)</label><input id="td" list="dealerList" placeholder="Choose or type dealer name"><datalist id="dealerList">${D.pending.map(p => `<option value="${esc(p.name)}"></option>`).join('')}</datalist>
       <button type="button" class="btn" data-action="new-tag">${ICONS.tags} Create Tag &amp; Add Stock</button>
     </div>
@@ -4465,7 +4520,7 @@ function newTag() {
   if (requireAuth()) return;
   const desc = clean($('#tn').value, 120), pcs = n($('#tp').value), gms = round3(n($('#tg').value)), pt = n($('#tpt').value), st = n($('#tst').value), dealer = clean($('#td').value, 60);
   if (!desc || !Number.isInteger(pcs) || pcs < 1 || !(gms > 0)) return toast('Enter piece name, whole pieces (≥1), and positive weight.', 'err');
-  if (!(pt > 0 && pt <= 100) || !(st > 0 && st <= 100)) return toast('Enter purchase and sale touch between 0 and 100%.', 'err');
+  if (!(pt > 0 && pt <= MAX_TOUCH) || !(st > 0 && st <= MAX_TOUCH)) return toast(`Enter buy and sale/give touch between 0 and ${MAX_TOUCH}%.`, 'err');
   D.tagN = (D.tagN || 0) + 1;
   const code = 'TG' + String(D.tagN).padStart(5, '0');
   const dpure = round3(pureOf(gms, pt));
@@ -4480,7 +4535,7 @@ function saveTag() {
   const s = D.stock.find(x => x.code === editTag && x.tg); if (!s) return toast('Tag not found.', 'err');
   const desc = clean($('#eTn').value, 120), pcs = n($('#eTp').value), gms = round3(n($('#eTg').value)), pt = n($('#eTpt').value), st = n($('#eTst').value);
   if (!desc || !Number.isInteger(pcs) || pcs < 1 || !(gms > 0)) return toast('Enter piece name, whole pieces, and positive weight.', 'err');
-  if (!(pt > 0 && pt <= 100) || !(st > 0 && st <= 100)) return toast('Enter touch between 0 and 100%.', 'err');
+  if (!(pt > 0 && pt <= MAX_TOUCH) || !(st > 0 && st <= MAX_TOUCH)) return toast(`Enter touch between 0 and ${MAX_TOUCH}%.`, 'err');
   const sold = n(s.sq) > 0 || n(s.xq) > 0 || D.bills.some(b => (b.items || []).some(it => it.tag === s.code));
   if (sold && (pcs !== s.aq || Math.abs(gms - s.aw) > 1e-6)) return toast('This tag has sales. Only name and touch can change.', 'err');
   dealerRev(s);
@@ -5864,6 +5919,7 @@ document.addEventListener('input', ev => {
   else if (act === 'cust-filter') { readDraft(); custFilter = el.value; render('cf'); }
   else if (act === 'rec-calc') { readRecDraft(); updateCashPreview(); }
   else if (act === 'rec-field') { readRecDraft(); }
+  else if (act === 'tag-name-autofill') { autoFillTagFromName(el.value); }
 });
 
 document.addEventListener('change', ev => {
@@ -5872,6 +5928,7 @@ document.addEventListener('change', ev => {
   if (!me || !D || !act) return;
   switch (act) {
     case 'calc': calc(); break;
+    case 'tag-name-autofill': autoFillTagFromName(el.value); break;
     case 'pick-cust': { readDraft(); const c = dr.cust !== '' ? D.customers[+dr.cust] : null; dr.hold = c ? 'c' + dr.cust : ''; dr.newName = ''; dr.ob = c ? String(c.bal) : ''; render(); break; }
     case 'pick-hold': { readDraft(); const h = HK(dr.hold); dr.newName = ''; dr.ob = h ? String(h.bal) : ''; render(); break; }
     case 'pick-cust-ed-sel': edCust = el.value; render(); break;
