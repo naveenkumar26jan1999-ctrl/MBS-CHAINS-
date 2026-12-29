@@ -1,5 +1,5 @@
 {
-  "version": "2.11.0",
+  "version": "2.12.0",
   "updated": "2026-12-29",
-  "notes": "Enabled Staff-only Activity Log & CSV export for Manager role and added before → after edit diff details across Bills, Tags, Customers, Dealers, Stock, Receipts, Label Size, and Settings"
+  "notes": "Log Staff sign-ins + clearer Manager Staff Activity Log status, automatic date-based Yesterday vs Today Stock/Pure calculations, and separate Yesterday/Today Pcs, Weight, and Pure displays across Stock, Stock Report, Daily Report, and Reports"
 }

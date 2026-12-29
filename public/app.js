@@ -989,8 +989,9 @@ let loginFails = 0;
 let loginLockUntil = 0;
 const SESSION_KEY = 'SMBS_USER_SESSION_V1';
 const PBKDF2_ITERS = 150000;
-const APP_VERSION = '2.11.0';
+const APP_VERSION = '2.12.0';
 const APP_UPDATED = '2026-12-29';
+let pendingLoginAudit = null;
 let cloudInfo = { projectId: '', firestoreDatabaseId: '', authDomain: '' };
 let syncState = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
 let syncErrMsg = '';
@@ -1889,6 +1890,15 @@ function applyRemoteCollection(colName, docs) {
   markSyncedNow();
   syncState = 'saved';
   updateSavePill();
+  if (colName === 'activity' && pendingLoginAudit && me && me.username === pendingLoginAudit.username && authUser && activeShopId) {
+    const info = pendingLoginAudit;
+    pendingLoginAudit = null;
+    setTimeout(() => {
+      if (me && me.username === info.username && D) {
+        audit(`Signed in (${roleLabel(info.role)})`, 'auth');
+      }
+    }, 50);
+  }
   if (!isTypingInForm() && !modalState && !printPreviewState) render();
   else pendingRemoteRender = true;
 }
@@ -2277,6 +2287,7 @@ async function handleUserIdLogin() {
       return render();
     }
     loginFails = 0; loginLockUntil = 0;
+    pendingLoginAudit = { username: acct.username, role: acct.role };
     toast(`Signed in as ${acct.displayName || acct.username} (${roleLabel(acct.role)}).`, 'ok');
     startShopLedger({
       username: acct.username,
@@ -3623,17 +3634,83 @@ function retMetal(printAfter = false) {
 }
 
 /* ---------- Stock ---------- */
+function buildBillTagMap(targetDate) {
+  const map = {};
+  (D.bills || []).forEach(b => {
+    const dt = String(b.date || '');
+    if (!dt || dt < targetDate) return;
+    const isAfter = dt > targetDate;
+    (b.items || []).forEach(it => {
+      if (!it || !it.tag) return;
+      const e = map[it.tag] || (map[it.tag] = { onPcs: 0, onWt: 0, afterPcs: 0, afterWt: 0 });
+      if (isAfter) { e.afterPcs += n(it.pcs); e.afterWt += n(it.gms); }
+      else { e.onPcs += n(it.pcs); e.onWt += n(it.gms); }
+    });
+  });
+  return map;
+}
+
+function stockSnapStats(targetDate) {
+  const d = dateOk(targetDate) ? targetDate : today();
+  const hasManual = D.asOf === d && D.stock.some(x => n(x.fq) > 0 || n(x.h) > 0);
+  const billMap = hasManual ? null : buildBillTagMap(d);
+  const perItem = new Map();
+  const tot = { yPcs: 0, yWt: 0, yPure: 0, aPcs: 0, aWt: 0, aPure: 0, sPcs: 0, sWt: 0, sPure: 0, xPcs: 0, xWt: 0, tPcs: 0, tWt: 0, tPure: 0 };
+  (D.stock || []).forEach(s => {
+    const j = n(s.j);
+    let yPcs = 0, yWt = 0, aPcs = 0, aWt = 0, sPcs = 0, sWt = 0, xPcs = 0, xWt = 0, tPcs = 0, tWt = 0;
+    if (hasManual) {
+      yPcs = n(s.fq); yWt = n(s.h);
+      aPcs = n(s.aq); aWt = n(s.aw);
+      sPcs = n(s.sq); sWt = n(s.sw);
+      xPcs = n(s.xq); xWt = n(s.xw);
+      tPcs = bq(s); tWt = bw(s);
+    } else {
+      const created = dateOk(s.created) ? s.created : (dateOk(D.asOf) ? D.asOf : d);
+      const bm = (s.tg && billMap[s.code]) || { onPcs: 0, onWt: 0, afterPcs: 0, afterWt: 0 };
+      if (created > d) {
+        // Not created yet on date d
+      } else if (created < d) {
+        tPcs = Math.max(0, bq(s) + bm.afterPcs);
+        tWt = Math.max(0, round3(bw(s) + bm.afterWt));
+        sPcs = bm.onPcs;
+        sWt = round3(bm.onWt);
+        yPcs = tPcs + sPcs;
+        yWt = round3(tWt + sWt);
+      } else {
+        aPcs = n(s.aq);
+        aWt = round3(n(s.aw));
+        xPcs = n(s.xq);
+        xWt = round3(n(s.xw));
+        sPcs = Math.max(bm.onPcs, s.tg ? 0 : n(s.sq));
+        sWt = round3(Math.max(bm.onWt, s.tg ? 0 : n(s.sw)));
+        tPcs = Math.max(0, bq(s) + bm.afterPcs);
+        tWt = Math.max(0, round3(bw(s) + bm.afterWt));
+      }
+    }
+    const yPure = yWt * j, aPure = aWt * j, sPure = sWt * j, tPure = tWt * j;
+    perItem.set(s, { yPcs, yWt, yPure, aPcs, aWt, aPure, sPcs, sWt, sPure, xPcs, xWt, tPcs, tWt, tPure });
+    tot.yPcs += yPcs; tot.yWt += yWt; tot.yPure += yPure;
+    tot.aPcs += aPcs; tot.aWt += aWt; tot.aPure += aPure;
+    tot.sPcs += sPcs; tot.sWt += sWt; tot.sPure += sPure;
+    tot.xPcs += xPcs; tot.xWt += xWt;
+    tot.tPcs += tPcs; tot.tWt += tWt; tot.tPure += tPure;
+  });
+  return { date: d, mode: hasManual ? 'closed' : 'auto', perItem, tot };
+}
+
 function vStock() {
   const own = canSeeProfit();
-  const sum = fn => D.stock.reduce((a, s) => a + fn(s), 0);
-  const Y = sum(s => n(s.h) * n(s.j)), T = sum(s => bw(s) * n(s.j));
-  const totProf = sum(s => n(s.prof));
+  const snap = stockSnapStats(today());
+  const st = snap.tot;
+  const totProf = D.stock.reduce((a, s) => a + n(s.prof), 0);
   const stSort = sorts.stock || 'new';
   const filtered = D.stock.map((s, i) => [s, i]).filter(([s]) => {
     if (!hit(s.code + ' ' + s.desc)) return false;
+    const b = snap.perItem.get(s);
     if (stockMode === 'diff') return s.pq != null && s.pq - bq(s) !== 0;
     if (stockMode === 'tagged') return !!s.tg;
-    if (stockMode === 'today') return n(s.aq) || n(s.sq) || n(s.xq);
+    if (stockMode === 'today') return b && (b.aPcs || b.sPcs || b.xPcs);
     return true;
   }).sort(([a, ai], [b, bi]) => {
     if (stSort === 'old') return String(a.created || '').localeCompare(String(b.created || '')) || (n(a._ts) - n(b._ts)) || (codeNum(a.code) - codeNum(b.code)) || (bi - ai);
@@ -3644,6 +3721,7 @@ function vStock() {
     return String(b.created || '').localeCompare(String(a.created || '')) || (n(b._ts) - n(a._ts)) || (codeNum(b.code) - codeNum(a.code)) || (ai - bi);
   });
   const rows = filtered.map(([s]) => {
+    const b = snap.perItem.get(s) || { yPcs: 0, yWt: 0, aPcs: 0, aWt: 0, sPcs: 0, sWt: 0, xPcs: 0, xWt: 0, tPcs: bq(s), tWt: bw(s), tPure: bw(s) * n(s.j) };
     const d = s.pq == null ? null : s.pq - bq(s);
     const buyPct = +(n(s.j) * 100).toFixed(2);
     const sellPct = s.st != null && s.st !== '' ? s.st : '—';
@@ -3651,12 +3729,12 @@ function vStock() {
     return `<tr>
       <td class="mono">${esc(s.code)}${s.tg ? ' <span class="badge badge-gold">TAG</span>' : ''}</td>
       <td class="bold">${esc(s.desc)}</td>
-      <td class="num">${s.fq}</td><td class="num">${f3(s.h)}</td>
-      <td class="num pos">${s.aq || ''}</td><td class="num pos">${s.aw ? f3(s.aw) : ''}</td>
-      <td class="num neg">${s.sq || ''}</td><td class="num neg">${s.sw ? f3(s.sw) : ''}</td>
-      <td class="num">${s.xq || ''}</td><td class="num">${s.xw ? f3(s.xw) : ''}</td>
-      <td class="num bold">${bq(s)}</td><td class="num bold">${f3(bw(s))}</td>
-      <td class="num">${f3(bw(s) * n(s.j))}</td>
+      <td class="num">${b.yPcs}</td><td class="num">${f3(b.yWt)}</td>
+      <td class="num pos">${b.aPcs || ''}</td><td class="num pos">${b.aWt ? f3(b.aWt) : ''}</td>
+      <td class="num neg">${b.sPcs || ''}</td><td class="num neg">${b.sWt ? f3(b.sWt) : ''}</td>
+      <td class="num">${b.xPcs || ''}</td><td class="num">${b.xWt ? f3(b.xWt) : ''}</td>
+      <td class="num bold">${b.tPcs}</td><td class="num bold">${f3(b.tWt)}</td>
+      <td class="num">${f3(b.tPure)}</td>
       ${own ? `<td class="num mut">${buyPct}</td><td class="num">${esc(sellPct)}</td><td class="num bold ${hasProf ? cls(s.prof) : 'mut'}">${hasProf ? f3(s.prof) : '—'}</td>` : ''}
       <td class="num">${s.pq == null ? '–' : s.pq}</td>
       <td class="num">${d === null ? '' : `<span class="badge ${d === 0 ? 'badge-pos' : 'badge-neg'}">${d}</span>`}</td>
@@ -3664,17 +3742,20 @@ function vStock() {
   }).join('');
   const opts = D.stock.map((s, i) => `<option value="${i}">${esc(s.code)} · ${esc(s.desc)} (${bq(s)} pcs)</option>`).join('');
   return `<div class="page-head">
-    <div><h1 class="page-title">Stock</h1><p class="page-sub">Stock date ${esc(D.asOf)} · ${D.stock.length} SKUs</p></div>
+    <div><h1 class="page-title">Stock</h1><p class="page-sub">Today ${esc(snap.date)} (${snap.mode === 'closed' ? 'Day closed snapshot' : 'Auto by entry date'}) · ${D.stock.length} SKUs</p></div>
     <div class="flex">
       <button type="button" class="btn btn-sec btn-sm" data-action="export-stock">${ICONS.dl} Export CSV</button>
       ${own ? `<button type="button" class="btn btn-gold btn-sm" data-action="close-day">Close Day</button>` : ''}
     </div>
   </div>
   <div class="kpi-grid">
-    <div class="kpi"><div class="kpi-label">Today Pcs</div><div class="kpi-val">${sum(bq)}</div><div class="kpi-sub">Yesterday ${sum(s => n(s.fq))} pcs</div></div>
-    <div class="kpi gold"><div class="kpi-label">Today Weight</div><div class="kpi-val">${f3(sum(bw))} g</div><div class="kpi-sub">Yesterday ${f3(sum(s => n(s.h)))} g</div></div>
-    <div class="kpi pos-top"><div class="kpi-label">Today Pure</div><div class="kpi-val pos">${f3(T)} g</div><div class="kpi-sub">Yesterday ${f3(Y)} g</div></div>
-    ${own ? `<div class="kpi gold"><div class="kpi-label">Tagged Profit</div><div class="kpi-val ${cls(totProf)}">${f3(totProf)} g</div><div class="kpi-sub">${rs(totProf * SET().rate)} at live rate</div></div>` : `<div class="kpi"><div class="kpi-label">Added / Sold</div><div class="kpi-val">${sum(s => n(s.aq))} / ${sum(s => n(s.sq))}</div><div class="kpi-sub">Reddish: ${sum(s => n(s.xq))} pcs</div></div>`}
+    <div class="kpi"><div class="kpi-label">Yesterday Pcs</div><div class="kpi-val">${st.yPcs}</div><div class="kpi-sub">Opening before ${esc(snap.date)}</div></div>
+    <div class="kpi pos-top"><div class="kpi-label">Today Pcs</div><div class="kpi-val pos">${st.tPcs}</div><div class="kpi-sub">+${st.aPcs} added · −${st.sPcs} sold</div></div>
+    <div class="kpi"><div class="kpi-label">Yesterday Weight</div><div class="kpi-val">${f3(st.yWt)} g</div><div class="kpi-sub">Opening weight</div></div>
+    <div class="kpi gold"><div class="kpi-label">Today Weight</div><div class="kpi-val">${f3(st.tWt)} g</div><div class="kpi-sub">+${f3(st.aWt)} g added today</div></div>
+    <div class="kpi"><div class="kpi-label">Yesterday Pure</div><div class="kpi-val">${f3(st.yPure)} g</div><div class="kpi-sub">Opening pure</div></div>
+    <div class="kpi pos-top"><div class="kpi-label">Today Pure</div><div class="kpi-val pos">${f3(st.tPure)} g</div><div class="kpi-sub">Closing pure</div></div>
+    ${own ? `<div class="kpi gold"><div class="kpi-label">Tagged Profit</div><div class="kpi-val ${cls(totProf)}">${f3(totProf)} g</div><div class="kpi-sub">${rs(totProf * SET().rate)} at live rate</div></div>` : `<div class="kpi"><div class="kpi-label">Added / Sold Today</div><div class="kpi-val">${st.aPcs} / ${st.sPcs}</div><div class="kpi-sub">Reddish: ${st.xPcs} pcs</div></div>`}
   </div>
   <div class="grid-2">
     <div class="card">
@@ -3708,7 +3789,7 @@ function vStock() {
     </div>
   </div>
   <div class="card wrap"><table>
-    <thead><tr><th>Code</th><th>Item</th><th class="num">Yest p</th><th class="num">Yest g</th><th class="num">Add p</th><th class="num">Add g</th><th class="num">Sale p</th><th class="num">Sale g</th><th class="num">Red p</th><th class="num">Red g</th><th class="num">Now p</th><th class="num">Now g</th><th class="num">Pure g</th>${own ? '<th class="num">Buy %</th><th class="num">Sell %</th><th class="num">Profit g</th>' : ''}<th class="num">Cnt</th><th class="num">Diff</th></tr></thead>
+    <thead><tr><th>Code</th><th>Item</th><th class="num">Yest p</th><th class="num">Yest g</th><th class="num">Add p</th><th class="num">Add g</th><th class="num">Sale p</th><th class="num">Sale g</th><th class="num">Red p</th><th class="num">Red g</th><th class="num">Today p</th><th class="num">Today g</th><th class="num">Pure g</th>${own ? '<th class="num">Buy %</th><th class="num">Sell %</th><th class="num">Profit g</th>' : ''}<th class="num">Cnt</th><th class="num">Diff</th></tr></thead>
     <tbody>${rows || `<tr><td colspan="${own ? 18 : 15}" class="mut">No stock items match this filter.</td></tr>`}</tbody>
   </table></div>`;
 }
@@ -3775,8 +3856,9 @@ function confirmCloseDay() {
       if (requireAuth()) return;
       save('Before close day ' + D.asOf).then(() => {
         snapDay();
-        const y = D.stock.reduce((a, s) => a + n(s.h) * n(s.j), 0);
-        const cur = D.stock.reduce((a, s) => a + bw(s) * n(s.j), 0);
+        const snap = stockSnapStats(D.asOf);
+        const y = snap.tot.yPure;
+        const cur = snap.tot.tPure;
         D.stock.forEach(s => { s.fq = bq(s); s.h = bw(s); s.aq = s.aw = s.sq = s.sw = s.xq = s.xw = 0; });
         D.customers.forEach(c => { c.yb = c.bal; });
         D.pending.forEach(p => { p.yb = p.bal; });
@@ -3793,23 +3875,28 @@ function confirmCloseDay() {
 }
 
 /* ---------- Stock Report & Daily Report ---------- */
-function groupsOf() {
+function groupsOf(targetDate) {
+  const snap = stockSnapStats(targetDate || today());
   const G = {};
-  D.stock.forEach(s => {
+  (D.stock || []).forEach(s => {
+    const b = snap.perItem.get(s);
+    if (!b || (!b.yPcs && !b.yWt && !b.aPcs && !b.aWt && !b.sPcs && !b.sWt && !b.xPcs && !b.xWt && !b.tPcs && !b.tWt)) return;
     const k = (s.desc || '').trim().toUpperCase() || '(NO NAME)';
     const g = G[k] || (G[k] = { name: s.desc || '(no name)', yq: 0, yg: 0, yp: 0, aq: 0, aw: 0, sq: 0, sw: 0, xq: 0, xw: 0, tq: 0, tg: 0, tp: 0 });
-    g.yq += n(s.fq); g.yg += n(s.h); g.yp += n(s.h) * n(s.j);
-    g.aq += n(s.aq); g.aw += n(s.aw); g.sq += n(s.sq); g.sw += n(s.sw);
-    g.xq += n(s.xq); g.xw += n(s.xw);
-    g.tq += bq(s); g.tg += bw(s); g.tp += bw(s) * n(s.j);
+    g.yq += b.yPcs; g.yg += b.yWt; g.yp += b.yPure;
+    g.aq += b.aPcs; g.aw += b.aWt; g.sq += b.sPcs; g.sw += b.sWt;
+    g.xq += b.xPcs; g.xw += b.xWt;
+    g.tq += b.tPcs; g.tg += b.tWt; g.tp += b.tPure;
   });
   return Object.values(G);
 }
 const pendTotals = () => { const H = D.customers.concat(D.pending); return { pendY: H.reduce((a, h) => a + n(h.yb), 0), pendT: H.reduce((a, h) => a + n(h.bal), 0) }; };
-const snapDay = () => { D.hist = D.hist || {}; D.hist[D.asOf] = Object.assign({ groups: groupsOf() }, pendTotals()); };
+const snapDay = () => { D.hist = D.hist || {}; D.hist[D.asOf] = Object.assign({ groups: groupsOf(D.asOf) }, pendTotals()); };
 function dayData(d) {
-  if (d === D.asOf) return Object.assign({ live: true, groups: groupsOf() }, pendTotals());
-  return (D.hist && D.hist[d]) ? Object.assign({ live: false }, D.hist[d]) : null;
+  const dt = dateOk(d) ? d : today();
+  if (D.hist && D.hist[dt]) return Object.assign({ live: false, mode: 'closed' }, D.hist[dt]);
+  const snap = stockSnapStats(dt);
+  return Object.assign({ live: true, mode: snap.mode, groups: groupsOf(dt) }, pendTotals());
 }
 const sumG = (gs, k) => gs.reduce((a, g) => a + n(g[k]), 0);
 const sumBProf = bills => bills.reduce((a, b) => a + n(b.prof), 0);
@@ -3878,11 +3965,16 @@ function salesOn(d, bills) {
 }
 
 function vSRep() {
-  const d = rdate || D.asOf, dd = dayData(d), bills = D.bills.filter(b => b.date === d);
+  const d = rdate || today(), dd = dayData(d), bills = D.bills.filter(b => b.date === d);
   let body;
-  if (!dd) body = `<div class="card"><b>No stock snapshot for ${esc(d)}.</b><div class="mut mt4">A day's stock is recorded automatically when the owner presses Close Day.</div></div>`;
+  if (!dd || !dd.groups.length) body = `<div class="card"><b>No stock records for ${esc(d)}.</b><div class="mut mt4">Select a date with stock entries or press Close Day after finishing daily work.</div></div>`;
   else {
     const T = dd.groups;
+    const yq = sumG(T, 'yq'), yg = sumG(T, 'yg'), yp = sumG(T, 'yp');
+    const aq = sumG(T, 'aq'), aw = sumG(T, 'aw');
+    const sq = sumG(T, 'sq'), sw = sumG(T, 'sw');
+    const xq = sumG(T, 'xq'), xw = sumG(T, 'xw');
+    const tq = sumG(T, 'tq'), tg = sumG(T, 'tg'), tp = sumG(T, 'tp');
     const rows = T.filter(g => hit(g.name)).sort((a, b) => a.name.localeCompare(b.name)).map(g => `<tr>
       <td class="bold">${esc(g.name)}</td><td class="num">${g.yq}</td><td class="num">${f3(g.yg)}</td><td class="num">${f3(g.yp)}</td>
       <td class="num pos">${g.aq || ''}</td><td class="num pos">${g.aw ? f3(g.aw) : ''}</td>
@@ -3890,53 +3982,68 @@ function vSRep() {
       <td class="num">${g.xq || ''}</td><td class="num">${g.xw ? f3(g.xw) : ''}</td>
       <td class="num bold">${g.tq}</td><td class="num bold">${f3(g.tg)}</td><td class="num">${f3(g.tp)}</td>
     </tr>`).join('');
-    body = `<div class="card"><div class="card-hd"><h2 class="card-title">Stock Summary · ${esc(d)}${dd.live ? ' (Open Day)' : ''}</h2></div><table>
+    body = `<div class="kpi-grid">
+      <div class="kpi"><div class="kpi-label">Yesterday Pcs</div><div class="kpi-val">${yq}</div><div class="kpi-sub">Opening stock</div></div>
+      <div class="kpi pos-top"><div class="kpi-label">Today Pcs</div><div class="kpi-val pos">${tq}</div><div class="kpi-sub">+${aq} added · −${sq} sold</div></div>
+      <div class="kpi"><div class="kpi-label">Yesterday Weight</div><div class="kpi-val">${f3(yg)} g</div><div class="kpi-sub">Opening weight</div></div>
+      <div class="kpi gold"><div class="kpi-label">Today Weight</div><div class="kpi-val">${f3(tg)} g</div><div class="kpi-sub">+${f3(aw)} g added</div></div>
+      <div class="kpi"><div class="kpi-label">Yesterday Pure</div><div class="kpi-val">${f3(yp)} g</div><div class="kpi-sub">Opening pure</div></div>
+      <div class="kpi pos-top"><div class="kpi-label">Today Pure</div><div class="kpi-val pos">${f3(tp)} g</div><div class="kpi-sub">Closing pure</div></div>
+    </div>
+    <div class="card"><div class="card-hd"><h2 class="card-title">Stock Summary · ${esc(d)}${dd.mode === 'auto' ? ' (Auto by entry date)' : dd.live ? ' (Open Day)' : ' (Closed Day)'}</h2></div><table>
       <thead><tr><th>Stage</th><th class="num">Pcs</th><th class="num">Weight g</th><th class="num">Pure g</th></tr></thead>
       <tbody>
-        <tr><td>Opening (yesterday)</td><td class="num">${sumG(T, 'yq')}</td><td class="num">${f3(sumG(T, 'yg'))}</td><td class="num">${f3(sumG(T, 'yp'))}</td></tr>
-        <tr><td>Added</td><td class="num pos">${sumG(T, 'aq')}</td><td class="num pos">${f3(sumG(T, 'aw'))}</td><td></td></tr>
-        <tr><td>Sold</td><td class="num neg">${sumG(T, 'sq')}</td><td class="num neg">${f3(sumG(T, 'sw'))}</td><td></td></tr>
-        <tr><td>Reddish</td><td class="num">${sumG(T, 'xq')}</td><td class="num">${f3(sumG(T, 'xw'))}</td><td></td></tr>
-        <tr class="sum-row"><th>Closing (today)</th><th class="num">${sumG(T, 'tq')}</th><th class="num">${f3(sumG(T, 'tg'))}</th><th class="num">${f3(sumG(T, 'tp'))}</th></tr>
+        <tr><td>Yesterday (opening)</td><td class="num">${yq}</td><td class="num">${f3(yg)}</td><td class="num">${f3(yp)}</td></tr>
+        <tr><td>Added</td><td class="num pos">${aq}</td><td class="num pos">${f3(aw)}</td><td></td></tr>
+        <tr><td>Sold</td><td class="num neg">${sq}</td><td class="num neg">${f3(sw)}</td><td></td></tr>
+        <tr><td>Reddish</td><td class="num">${xq}</td><td class="num">${f3(xw)}</td><td></td></tr>
+        <tr class="sum-row"><th>Today (closing)</th><th class="num">${tq}</th><th class="num">${f3(tg)}</th><th class="num">${f3(tp)}</th></tr>
         ${dd.pendY !== undefined ? `<tr><td>Pending holders: opening</td><td></td><td></td><td class="num">${f3(dd.pendY)}</td></tr><tr><td>Pending holders: closing</td><td></td><td></td><td class="num">${f3(dd.pendT)}</td></tr>` : ''}
       </tbody>
     </table></div>
     <div class="card wrap"><div class="card-hd"><h2 class="card-title">Grouped by Item Name</h2></div><table>
-      <thead><tr><th>Item</th><th class="num">Op p</th><th class="num">Op g</th><th class="num">Op pure</th><th class="num">Add p</th><th class="num">Add g</th><th class="num">Sold p</th><th class="num">Sold g</th><th class="num">Red p</th><th class="num">Red g</th><th class="num">Cl p</th><th class="num">Cl g</th><th class="num">Cl pure</th></tr></thead>
+      <thead><tr><th>Item</th><th class="num">Yest p</th><th class="num">Yest g</th><th class="num">Yest pure</th><th class="num">Add p</th><th class="num">Add g</th><th class="num">Sold p</th><th class="num">Sold g</th><th class="num">Red p</th><th class="num">Red g</th><th class="num">Today p</th><th class="num">Today g</th><th class="num">Today pure</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="13" class="mut">No items.</td></tr>'}</tbody>
     </table></div>`;
   }
   return `<div class="page-head noprint">
-    <div><h1 class="page-title">Stock Report</h1><p class="page-sub">Grouped opening, movement, closing, and item-wise profit</p></div>
+    <div><h1 class="page-title">Stock Report</h1><p class="page-sub">Yesterday vs Today stock, pure, movement, and item-wise profit</p></div>
     <button type="button" class="btn btn-gold btn-sm" data-action="print-doc" data-src="rprint">${ICONS.print} Print Report</button>
   </div><div id="rprint">${dateBar(d)}${body}${salesOn(d, bills)}</div>`;
 }
 
 function vDaily() {
   const own = canSeeProfit();
-  const d = rdate || D.asOf, dd = dayData(d), bills = D.bills.filter(b => b.date === d);
+  const d = rdate || today(), dd = dayData(d), bills = D.bills.filter(b => b.date === d);
   const rec = (D.rec || []).filter(r => r[0] === d), logs = (D.log || []).filter(l => l[0] === d);
   const amt = bills.reduce((a, b) => a + n(b.amt), 0), recG = rec.reduce((a, r) => a + n(r[3]), 0), logG = logs.reduce((a, l) => a + n(l[2]), 0);
   const sp = salesProfitStats(bills);
-  const st = dd ? `<tr><td>Stock opening (pure g)</td><td class="num">${f3(sumG(dd.groups, 'yp'))}</td></tr><tr><td>Stock added</td><td class="num">${sumG(dd.groups, 'aq')} pcs · ${f3(sumG(dd.groups, 'aw'))} g</td></tr><tr><td>Stock sold</td><td class="num">${sumG(dd.groups, 'sq')} pcs · ${f3(sumG(dd.groups, 'sw'))} g</td></tr><tr><td>Stock closing (pure g)</td><td class="num bold">${f3(sumG(dd.groups, 'tp'))}</td></tr>` : '<tr><td colspan="2" class="mut">No stock snapshot for this date.</td></tr>';
+  const hasG = dd && dd.groups.length;
+  const yq = hasG ? sumG(dd.groups, 'yq') : 0, yg = hasG ? sumG(dd.groups, 'yg') : 0, yp = hasG ? sumG(dd.groups, 'yp') : 0;
+  const aq = hasG ? sumG(dd.groups, 'aq') : 0, aw = hasG ? sumG(dd.groups, 'aw') : 0;
+  const sq = hasG ? sumG(dd.groups, 'sq') : 0, sw = hasG ? sumG(dd.groups, 'sw') : 0;
+  const tq = hasG ? sumG(dd.groups, 'tq') : 0, tg = hasG ? sumG(dd.groups, 'tg') : 0, tp = hasG ? sumG(dd.groups, 'tp') : 0;
+  const st = hasG ? `<tr><td>Yesterday stock (pcs · g)</td><td class="num">${yq} pcs · ${f3(yg)} g</td></tr><tr><td>Yesterday pure (g)</td><td class="num">${f3(yp)} g</td></tr><tr><td>Stock added</td><td class="num pos">${aq} pcs · ${f3(aw)} g</td></tr><tr><td>Stock sold</td><td class="num neg">${sq} pcs · ${f3(sw)} g</td></tr><tr><td>Today stock (pcs · g)</td><td class="num bold">${tq} pcs · ${f3(tg)} g</td></tr><tr><td>Today pure (g)</td><td class="num bold pos">${f3(tp)} g</td></tr>` : '<tr><td colspan="2" class="mut">No stock snapshot for this date.</td></tr>';
   const pn = dd && dd.pendY !== undefined ? `<tr><td>Pending opening (g)</td><td class="num">${f3(dd.pendY)}</td></tr><tr><td>Pending closing (g)</td><td class="num bold">${f3(dd.pendT)}</td></tr>` : '';
   const brows = bills.map(b => {
     const bp = n(b.prof), brs = Math.round(bp * (n(b.rate) || SET().rate));
     return `<tr><td class="bold">#${b.no}</td><td>${esc(b.name)}</td><td class="num">${f3(b.pure)}</td>${own ? `<td class="num bold ${bp !== 0 ? cls(bp) : 'mut'}">${bp !== 0 ? f3(bp) : '—'}</td><td class="num ${bp !== 0 ? cls(brs) : 'mut'}">${bp !== 0 ? rs(brs) : '—'}</td>` : ''}<td class="num bold">${rs(b.amt)}</td></tr>`;
   }).join('');
   return `<div class="page-head noprint">
-    <div><h1 class="page-title">Daily Report</h1><p class="page-sub">End-of-day stock, sales, Buy/Sell touch &amp; profit summary</p></div>
+    <div><h1 class="page-title">Daily Report</h1><p class="page-sub">Yesterday vs Today stock &amp; pure, sales, Buy/Sell touch &amp; profit summary</p></div>
     <button type="button" class="btn btn-gold btn-sm" data-action="print-doc" data-src="rprint">${ICONS.print} Print Report</button>
   </div>
   <div id="rprint">${dateBar(d)}
     <div class="kpi-grid">
+      <div class="kpi"><div class="kpi-label">Yesterday Pcs / Wt</div><div class="kpi-val">${yq} · ${f3(yg)} g</div><div class="kpi-sub">Pure: ${f3(yp)} g</div></div>
+      <div class="kpi pos-top"><div class="kpi-label">Today Pcs / Wt</div><div class="kpi-val pos">${tq} · ${f3(tg)} g</div><div class="kpi-sub">Pure: ${f3(tp)} g</div></div>
       <div class="kpi"><div class="kpi-label">Bills / Sales</div><div class="kpi-val">${bills.length} · ${f3(sp.totPure)} g</div><div class="kpi-sub">${f3(sp.totGms)} g gross · ${rs(amt)} due</div></div>
       ${own ? `<div class="kpi gold"><div class="kpi-label">Profit Today</div><div class="kpi-val ${cls(sp.totProfG)}">${f3(sp.totProfG)} g</div><div class="kpi-sub">${rs(sp.totProfRs)} value</div></div>` : ''}
       <div class="kpi"><div class="kpi-label">Receipts Net</div><div class="kpi-val">${f3(recG)} g</div><div class="kpi-sub">${rec.length} entry(s)</div></div>
       <div class="kpi"><div class="kpi-label">Manual Pending</div><div class="kpi-val">${f3(logG)} g</div><div class="kpi-sub">${logs.length} entry(s)</div></div>
     </div>
     ${salesProfitCard(bills, `Item-Wise Sales & Profit · ${d}`)}
-    <div class="card"><div class="card-hd"><h2 class="card-title">Daily Summary · ${esc(d)}</h2></div><table class="summary-table">${st}${pn}</table></div>
+    <div class="card"><div class="card-hd"><h2 class="card-title">Daily Summary · ${esc(d)}${dd && dd.mode === 'auto' ? ' (Auto by entry date)' : ''}</h2></div><table class="summary-table">${st}${pn}</table></div>
     <div class="card wrap"><div class="card-hd"><h2 class="card-title">Bills on ${esc(d)}</h2></div><table><thead><tr><th>No</th><th>Customer</th><th class="num">Pure g</th>${own ? '<th class="num">Profit g</th><th class="num">Profit ₹</th>' : ''}<th class="num">Amount ₹</th></tr></thead><tbody>${brows || `<tr><td colspan="${own ? 6 : 4}" class="mut">No bills on this date.</td></tr>`}</tbody></table></div>
   </div>`;
 }
@@ -4699,19 +4806,39 @@ function vRep() {
   const all = [...D.customers, ...D.pending];
   const owe = all.reduce((a, x) => a + Math.max(0, n(x.bal)), 0);
   const owed = all.reduce((a, x) => a + Math.min(0, n(x.bal)), 0);
+  const stkSnap = stockSnapStats(today());
+  const sk = stkSnap.tot;
   const monthItems = (D.months || []).map(x => ({ label: x[0], v: n(x[1]) }));
   const dailyItems = (D.daily || []).map(x => ({ label: String(x[0] || '').slice(0, 5), v: n(x[1]) }));
   const days = (D.days || []).map(x => `<tr><td>${esc(x.d)}</td><td class="num">${f3(x.y)}</td><td class="num bold">${f3(x.t)}</td></tr>`).join('');
   const rates = Object.entries(D.rates || {}).sort().reverse().slice(0, 15).map(([d, r]) => `<tr><td>${esc(d)}</td><td class="num bold">${rs(r)}</td></tr>`).join('');
   const orders = (D.orders || []).map(o => `<div class="mb12"><b>${esc(o.date)}</b><table class="mt4">${(o.items || []).map(x => `<tr><td>${esc(x[0])}</td><td class="num">${x[1] ?? ''} g</td><td class="num mut">${esc(x[2])}</td></tr>`).join('')}</table></div>`).join('');
   return `<div class="page-head">
-    <div><h1 class="page-title">Reports &amp; Settings</h1><p class="page-sub">Monthly &amp; daily sales, Buy/Sell touch profit, stock history, and rates</p></div>
+    <div><h1 class="page-title">Reports &amp; Settings</h1><p class="page-sub">Yesterday vs Today stock &amp; pure, monthly/daily sales, profit, stock history &amp; rates</p></div>
   </div>
   <div class="kpi-grid">
+    <div class="kpi"><div class="kpi-label">Yesterday Stock</div><div class="kpi-val">${sk.yPcs} pcs</div><div class="kpi-sub">${f3(sk.yWt)} g weight</div></div>
+    <div class="kpi pos-top"><div class="kpi-label">Today Stock</div><div class="kpi-val pos">${sk.tPcs} pcs</div><div class="kpi-sub">${f3(sk.tWt)} g weight (+${sk.aPcs} today)</div></div>
+    <div class="kpi"><div class="kpi-label">Yesterday Pure</div><div class="kpi-val">${f3(sk.yPure)} g</div><div class="kpi-sub">Opening pure</div></div>
+    <div class="kpi gold"><div class="kpi-label">Today Pure</div><div class="kpi-val">${f3(sk.tPure)} g</div><div class="kpi-sub">Closing pure</div></div>
     <div class="kpi pos-top"><div class="kpi-label">Owed to Us</div><div class="kpi-val pos">${f3(owe)} g</div></div>
     <div class="kpi neg-top"><div class="kpi-label">We Owe</div><div class="kpi-val neg">${f3(owed)} g</div></div>
     <div class="kpi gold"><div class="kpi-label">Hand Pure</div><div class="kpi-val">${f3(D.hand || 0)} g</div></div>
     <div class="kpi"><div class="kpi-label">Bills Saved</div><div class="kpi-val">${D.bills.length}</div></div>
+  </div>
+
+  <div class="card wrap">
+    <div class="card-hd"><h2 class="card-title">Stock &amp; Pure Summary · Yesterday vs Today (${esc(stkSnap.date)})</h2><span class="badge ${stkSnap.mode === 'closed' ? 'badge-pos' : 'badge-gold'}">${stkSnap.mode === 'closed' ? 'Day Closed Snapshot' : 'Auto by Entry Date'}</span></div>
+    <table>
+      <thead><tr><th>Stage</th><th class="num">Pieces</th><th class="num">Weight (g)</th><th class="num">Pure (g)</th></tr></thead>
+      <tbody>
+        <tr><td>Yesterday Stock (Opening)</td><td class="num">${sk.yPcs}</td><td class="num">${f3(sk.yWt)}</td><td class="num">${f3(sk.yPure)}</td></tr>
+        <tr><td>Added Today</td><td class="num pos">+${sk.aPcs}</td><td class="num pos">+${f3(sk.aWt)}</td><td class="num pos">+${f3(sk.aPure)}</td></tr>
+        <tr><td>Sold Today</td><td class="num neg">${sk.sPcs ? '−' + sk.sPcs : '0'}</td><td class="num neg">${sk.sWt ? '−' + f3(sk.sWt) : '0.000'}</td><td class="num neg">${sk.sPure ? '−' + f3(sk.sPure) : '0.000'}</td></tr>
+        <tr><td>Reddish / Returned</td><td class="num">${sk.xPcs}</td><td class="num">${f3(sk.xWt)}</td><td class="num">—</td></tr>
+        <tr class="sum-row"><th>Today Stock (Closing)</th><th class="num">${sk.tPcs}</th><th class="num">${f3(sk.tWt)}</th><th class="num">${f3(sk.tPure)}</th></tr>
+      </tbody>
+    </table>
   </div>
 
   <div id="mprint" class="card card-gold">
@@ -4898,19 +5025,25 @@ function vHelp() {
     ${adm && !fullUserMgr ? `<div class="mut small mt8"><b>Note:</b> This PC is connected with a shared Email ID, so only Staff IDs can be created/edited here. Use the primary Google PC to manage Admin, Owner, or Manager IDs.</div>` : ''}
   </div>`;
 
+  const staffNames = shopUsers.filter(u => u.role === 'staff').map(u => u.username);
   const auditSrc = visibleAuditList();
   const actList = auditSrc.filter(a => auditCat === 'all' || (a[3] || 'admin') === auditCat).slice(0, 60);
   const actRows = actList.map(a => `<tr><td class="mono small mut">${esc(a[0])}</td><td class="bold small">${esc(a[1])}</td><td><span class="badge badge-mut">${esc(a[3] || 'admin')}</span></td><td>${esc(a[2])}</td></tr>`).join('');
+  const emptyAuditMsg = manager
+    ? (auditSrc.length > 0
+      ? `No staff actions in "${esc(auditCat)}" category yet (${auditSrc.length} total under All).`
+      : `No activity recorded from Staff IDs (${esc(staffNames.join(', ') || 'none yet')}) yet. Sign-ins, bills, tags, edits (before → after), stock, receipts, customers, and dealers performed by Staff will appear here automatically.`)
+    : 'No activity yet.';
   const auditCard = `<div class="card wrap">
     <div class="card-hd">
       <div>
-        <h2 class="card-title">${manager ? 'Staff Activity Log' : 'Activity &amp; Audit Log'}</h2>
-        <div class="mut small" style="margin-top:2px">${manager ? 'Showing Staff user actions only · Edits show before → after changes' : 'All user actions · Edits show before → after changes'}</div>
+        <h2 class="card-title">${manager ? 'Staff Activity Log' : 'Activity &amp; Audit Log'} <span class="badge badge-gold">${auditSrc.length} event(s)</span></h2>
+        <div class="mut small" style="margin-top:2px">${manager ? `Tracking Staff IDs only: <b>${esc(staffNames.join(', ') || 'none')}</b> · Edits show before → after changes` : 'All user actions · Edits show before → after changes'}</div>
       </div>
       <button type="button" class="btn btn-sec btn-sm" data-action="export-audit">${ICONS.dl} Export CSV</button>
     </div>
     <div class="chips mb8">${[['all', 'All'], ['auth', 'Auth'], ['security', manager ? 'PW / Exports' : 'Security'], ['bill', 'Bills'], ['receipt', 'Receipts'], ['stock', 'Stock'], ['tag', 'Tags'], ['customer', 'Customers'], ['pending', 'Dealers']].map(([c, l]) => `<button type="button" class="chip${auditCat === c ? ' on' : ''}" data-action="audit-cat" data-cat="${c}">${l}</button>`).join('')}</div>
-    <table><thead><tr><th>Time (UTC)</th><th>PC Email</th><th>Category</th><th>Event (User ID &amp; Before → After)</th></tr></thead><tbody>${actRows || `<tr><td colspan="4" class="mut">${manager ? 'No staff activity yet.' : 'No activity yet.'}</td></tr>`}</tbody></table>
+    <table><thead><tr><th>Time (UTC)</th><th>PC Email</th><th>Category</th><th>Event (User ID &amp; Before → After)</th></tr></thead><tbody>${actRows || `<tr><td colspan="4" class="mut">${emptyAuditMsg}</td></tr>`}</tbody></table>
   </div>`;
 
   const usedBytes = estimateLedgerBytes();
@@ -5961,11 +6094,13 @@ document.addEventListener('click', ev => {
     }
     case 'export-stock': {
       const showP = canSeeProfit();
+      const snap = stockSnapStats(today());
       const hdr = showP
-        ? ['Code', 'Description', 'Yest_Pcs', 'Yest_g', 'Add_Pcs', 'Add_g', 'Sale_Pcs', 'Sale_g', 'Red_Pcs', 'Red_g', 'Now_Pcs', 'Now_g', 'Pure_g', 'Buy_Touch', 'Sale_Touch', 'Profit_g', 'Counted']
-        : ['Code', 'Description', 'Yest_Pcs', 'Yest_g', 'Add_Pcs', 'Add_g', 'Sale_Pcs', 'Sale_g', 'Red_Pcs', 'Red_g', 'Now_Pcs', 'Now_g', 'Pure_g', 'Counted'];
+        ? ['Code', 'Description', 'Yest_Pcs', 'Yest_g', 'Add_Pcs', 'Add_g', 'Sale_Pcs', 'Sale_g', 'Red_Pcs', 'Red_g', 'Today_Pcs', 'Today_g', 'Pure_g', 'Buy_Touch', 'Sale_Touch', 'Profit_g', 'Counted']
+        : ['Code', 'Description', 'Yest_Pcs', 'Yest_g', 'Add_Pcs', 'Add_g', 'Sale_Pcs', 'Sale_g', 'Red_Pcs', 'Red_g', 'Today_Pcs', 'Today_g', 'Pure_g', 'Counted'];
       exportCSV(`SRI_MBS_stock_${today()}.csv`, hdr, D.stock.map(s => {
-        const base = [s.code, s.desc, s.fq, f3(s.h), s.aq, f3(s.aw), s.sq, f3(s.sw), s.xq, f3(s.xw), bq(s), f3(bw(s)), f3(bw(s) * n(s.j))];
+        const b = snap.perItem.get(s) || { yPcs: 0, yWt: 0, aPcs: 0, aWt: 0, sPcs: 0, sWt: 0, xPcs: 0, xWt: 0, tPcs: bq(s), tWt: bw(s), tPure: bw(s) * n(s.j) };
+        const base = [s.code, s.desc, b.yPcs, f3(b.yWt), b.aPcs, f3(b.aWt), b.sPcs, f3(b.sWt), b.xPcs, f3(b.xWt), b.tPcs, f3(b.tWt), f3(b.tPure)];
         return showP ? [...base, +(n(s.j) * 100).toFixed(2), s.st ?? '', s.prof != null ? f3(s.prof) : '', s.pq ?? ''] : [...base, s.pq ?? ''];
       }));
       break;
