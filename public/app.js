@@ -745,6 +745,9 @@ let activeShopId = '';
 let activeShopMeta = null; // { id, ownerId, ownerEmail, invitedEmails, _role }
 let unsubShop = null;
 let unsubUsers = null;
+let unsubConfig = null;
+let recoveryCfg = null;
+let emailLabels = {};
 let shopUsers = [];
 let shopUsersLoaded = false;
 let shopUsersErr = '';
@@ -754,7 +757,7 @@ let loginFails = 0;
 let loginLockUntil = 0;
 const SESSION_KEY = 'SMBS_USER_SESSION_V1';
 const PBKDF2_ITERS = 150000;
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '2.7.0';
 const APP_UPDATED = '2026-12-29';
 let cloudInfo = { projectId: '', firestoreDatabaseId: '', authDomain: '' };
 let syncState = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
@@ -885,6 +888,185 @@ function readUserSession() {
     if (raw && raw.shopId === activeShopId && validUsername(raw.username)) return raw.username;
   } catch {}
   return '';
+}
+
+/* ---------- SBAH24-Style Security Code (Recovery Key) & AES-256-GCM Encrypted Backups ---------- */
+function generateSecurityCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const raw = new Uint8Array(16);
+  crypto.getRandomValues(raw);
+  const chars = Array.from(raw).map(b => alphabet[b % alphabet.length]).join('');
+  return `${chars.slice(0, 4)}-${chars.slice(4, 8)}-${chars.slice(8, 12)}-${chars.slice(12, 16)}`;
+}
+
+function normalizeSecurityCode(code) {
+  const stripped = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (stripped.length !== 16) return '';
+  return `${stripped.slice(0, 4)}-${stripped.slice(4, 8)}-${stripped.slice(8, 12)}-${stripped.slice(12, 16)}`;
+}
+
+function b64encBytes(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s);
+}
+function b64decBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function computeChecksumHex(obj) {
+  const data = new TextEncoder().encode(JSON.stringify(obj));
+  const buf = await crypto.subtle.digest('SHA-256', data);
+  return bytesToHex(buf);
+}
+
+async function encryptBackupAES(payloadObj, password) {
+  if (!(window.crypto && window.crypto.subtle)) {
+    throw new Error('AES-256 encryption requires HTTPS or a modern Chrome/Edge browser.');
+  }
+  const pw = String(password || '');
+  if (pw.length < 6) throw new Error('Backup password must be at least 6 characters.');
+  const salt = new Uint8Array(16);
+  const iv = new Uint8Array(12);
+  crypto.getRandomValues(salt);
+  crypto.getRandomValues(iv);
+  const km = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: 200000, hash: 'SHA-256' },
+    km, { name: 'AES-GCM', length: 256 }, false, ['encrypt']
+  );
+  const plain = new TextEncoder().encode(JSON.stringify(payloadObj));
+  const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain);
+  return JSON.stringify({
+    format: 'SMBS-ENCRYPTED-BACKUP',
+    version: 2,
+    kdf: 'PBKDF2-SHA256-200000',
+    cipher: 'AES-256-GCM',
+    salt: b64encBytes(salt),
+    iv: b64encBytes(iv),
+    data: b64encBytes(new Uint8Array(cipher))
+  });
+}
+
+async function decryptBackupAES(rawText, password) {
+  if (!(window.crypto && window.crypto.subtle)) {
+    throw new Error('Web Crypto is unavailable in this browser.');
+  }
+  const env = JSON.parse(rawText);
+  if (!env || env.format !== 'SMBS-ENCRYPTED-BACKUP' || !env.salt || !env.iv || !env.data) {
+    throw new Error('Not a valid encrypted backup file.');
+  }
+  const salt = b64decBytes(env.salt);
+  const iv = b64decBytes(env.iv);
+  const data = b64decBytes(env.data);
+  const km = await crypto.subtle.importKey('raw', new TextEncoder().encode(String(password || '')), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: 200000, hash: 'SHA-256' },
+    km, { name: 'AES-GCM', length: 256 }, false, ['decrypt']
+  );
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, data);
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+function showSecurityCodeModal(code) {
+  lastFocusBeforeModal = document.activeElement;
+  modalState = { onConfirm: () => closeModal(), hasInput: false };
+  const root = $('#modalRoot');
+  root.innerHTML = `<div class="modal-backdrop" data-action="modal-backdrop">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <h3 id="modalTitle">Save Your One-Time Security Code</h3>
+      <p class="mut small">Write down or copy this 16-character Security Code (Recovery Key) and store it safely. Use it if you ever forget the Admin password. Any previous Security Code no longer works.</p>
+      <div class="recovery-key-box">${esc(code)}</div>
+      <div class="flex" style="justify-content:flex-end;margin-top:12px">
+        <button type="button" class="btn btn-sec" data-action="copy-sec-code" data-code="${esc(code)}">Copy Code</button>
+        <button type="button" class="btn btn-gold" data-action="modal-confirm">Done</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+async function handleGenSecurityCode() {
+  if (!canManageEmails()) return toast('Only Admin on the primary Google PC can generate the Security Code.', 'err');
+  if (recoveryCfg) {
+    openModal({
+      title: 'Regenerate Security Code?',
+      body: 'Your previous Security Code will stop working immediately. Generate a new 16-character Security Code (Recovery Key)?',
+      confirmText: 'Regenerate',
+      onConfirm: async () => { closeModal(); await doCreateSecurityCode(); }
+    });
+    return;
+  }
+  await doCreateSecurityCode();
+}
+
+async function doCreateSecurityCode() {
+  try {
+    const code = generateSecurityCode();
+    const hashed = await hashNewPassword(code);
+    await window.SMBSCloud.saveRecoveryKeyConfig(activeShopId, hashed);
+    recoveryCfg = { fid: 'recovery', ...hashed };
+    audit('Generated / regenerated Security Code (Recovery Key)', 'security');
+    render();
+    showSecurityCodeModal(code);
+  } catch (err) {
+    toast('Could not save Security Code: ' + ((err && err.error) || (err && err.message) || 'error'), 'err');
+  }
+}
+
+function handleForgotAdminPassword() {
+  if (!recoveryCfg || !recoveryCfg.passHash || !recoveryCfg.salt) {
+    return toast('No Security Code configured yet. Ask Admin on the primary Google PC to generate one under Sync & Security.', 'err');
+  }
+  if (!isGoogleOwner()) {
+    return toast('Admin passwords can only be reset from the primary Google PC.', 'err');
+  }
+  const admAcct = shopUsers.find(u => u.role === 'admin' && u.active) || shopUsers.find(u => u.role === 'owner' && u.active);
+  if (!admAcct) return toast('No Admin account found to reset.', 'err');
+  openModal({
+    title: 'Reset Admin Password with Security Code',
+    body: `Enter your 16-character Security Code (format XXXX-XXXX-XXXX-XXXX) to reset password for "${admAcct.username}".`,
+    confirmText: 'Verify Code',
+    inputLabel: 'Security Code / Recovery Key',
+    inputPlaceholder: 'XXXX-XXXX-XXXX-XXXX',
+    onConfirm: async val => {
+      const norm = normalizeSecurityCode(val);
+      if (!norm) { setT('modalErr', 'Enter all 16 letters/numbers (XXXX-XXXX-XXXX-XXXX).'); return; }
+      try {
+        const calc = await derivePassHash(norm, recoveryCfg.salt, recoveryCfg.iterations || PBKDF2_ITERS);
+        if (!timingSafeEqualHex(calc, recoveryCfg.passHash)) {
+          setT('modalErr', 'Invalid Security Code. Please check and try again.');
+          return;
+        }
+        closeModal();
+        openModal({
+          title: `Set New Password for ${admAcct.username}`,
+          body: 'Security Code verified! Enter a new Admin password (minimum 6 characters).',
+          confirmText: 'Save New Password',
+          inputLabel: 'New Password',
+          inputType: 'password',
+          inputPlaceholder: 'Min 6 characters',
+          onConfirm: async np => {
+            const pw = String(np || '');
+            if (pw.length < 6) { setT('modalErr', 'Password must be at least 6 characters.'); return; }
+            try {
+              const hashed = await hashNewPassword(pw);
+              await window.SMBSCloud.updateShopUser(activeShopId, admAcct.username, { ...hashed, mustChangePassword: false });
+              toast(`Password reset for "${admAcct.username}"! Sign in now.`, 'ok');
+              closeModal();
+              render();
+            } catch (err) {
+              setT('modalErr', (err && err.error) || 'Could not update password.');
+            }
+          }
+        });
+      } catch {
+        setT('modalErr', 'Verification error. Please try again.');
+      }
+    }
+  });
 }
 
 const hit = s => !q || String(s ?? '').toLowerCase().includes(q.toLowerCase());
@@ -1543,6 +1725,9 @@ function requireOwner(m) {
 function leaveShop() {
   if (unsubShop) { unsubShop(); unsubShop = null; }
   if (unsubUsers) { unsubUsers(); unsubUsers = null; }
+  if (unsubConfig) { unsubConfig(); unsubConfig = null; }
+  recoveryCfg = null;
+  emailLabels = {};
   saveUserSession(null);
   activeShopId = '';
   activeShopMeta = null;
@@ -1684,6 +1869,9 @@ function applyRemoteUsers(list) {
 function openShop(shopObj) {
   if (unsubShop) { unsubShop(); unsubShop = null; }
   if (unsubUsers) { unsubUsers(); unsubUsers = null; }
+  if (unsubConfig) { unsubConfig(); unsubConfig = null; }
+  recoveryCfg = null;
+  emailLabels = {};
   activeShopId = shopObj.id;
   activeShopMeta = {
     id: shopObj.id,
@@ -1706,6 +1894,11 @@ function openShop(shopObj) {
       shopUsersErr = (info && info.error) ? info.error : 'Could not load shop user accounts.';
       render();
     }
+  });
+  unsubConfig = window.SMBSCloud.subscribeShopConfig(activeShopId, {
+    onRecovery: cfg => { recoveryCfg = cfg || null; if (!isTypingInForm() && !modalState && !printPreviewState) render(); },
+    onEmailLabels: map => { emailLabels = map && typeof map === 'object' ? map : {}; if (!isTypingInForm() && !modalState && !printPreviewState) render(); },
+    onError: () => {}
   });
 }
 
@@ -1865,6 +2058,9 @@ async function handleSignOut() {
   await saveQueue;
   if (unsubShop) { unsubShop(); unsubShop = null; }
   if (unsubUsers) { unsubUsers(); unsubUsers = null; }
+  if (unsubConfig) { unsubConfig(); unsubConfig = null; }
+  recoveryCfg = null;
+  emailLabels = {};
   saveUserSession(null);
   activeShopId = ''; activeShopMeta = null; userShops = [];
   shopUsers = []; shopUsersLoaded = false; shopSession = null;
@@ -2029,6 +2225,7 @@ function authHTML() {
       <div class="pw-wrap"><input id="loginPass" type="password" autocomplete="current-password" placeholder="Enter password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="loginPass" aria-label="Show password">${ICONS.eye}</button></div>
       <button id="loginSubmitBtn" type="submit" class="btn btn-block mt8">${ICONS.lock} Sign In</button>
     </form>
+    ${isGoogleOwner() && recoveryCfg ? `<div class="login-aux"><button type="button" class="btn btn-ghost btn-sm" data-action="forgot-admin-pw">Forgot Admin Password? Use Security Code</button></div>` : ''}
     <div class="conn-bar">
       <span title="Google Email used for cloud data sync">Sync: <b class="mono">${esc((authUser.email || '').split('@')[0])}</b></span>
       <div class="flex" style="gap:6px">
@@ -4384,13 +4581,18 @@ function vHelp() {
   const waShareHref = 'https://wa.me/?text=' + encodeURIComponent(buildInviteText(''));
   const primaryEmail = activeShopMeta ? activeShopMeta.ownerEmail : me.email;
   const emailRows = `<div class="email-row-share">
-      <div><b class="small mono">${esc(primaryEmail)}</b> <span class="badge badge-pos">Primary Email</span><div class="mut small">Shares central cloud database (0 KB Gmail / Drive)</div></div>
+      <div><b class="small mono">${esc(primaryEmail)}</b> <span class="badge badge-pos">Primary Owner</span><div class="mut small">Shares central cloud database (0 KB Gmail / Drive)</div></div>
       <div class="email-actions"><button type="button" class="btn btn-sec btn-sm" data-action="copy-email-invite" data-email="${esc(primaryEmail)}">Copy Invite</button></div>
     </div>` +
     invited.map(em => {
+      const lbl = emailLabels[em] || '';
       const mailHref = `mailto:${encodeURIComponent(em)}?subject=${encodeURIComponent((SET().name || 'SRI MBS CHAINS') + ' — Shared Ledger Invite')}&body=${encodeURIComponent(buildInviteText(em))}`;
       return `<div class="email-row-share">
-        <div><span class="small mono bold">${esc(em)}</span> <span class="badge badge-gold">Shared Email</span><div class="mut small">Live access to shared pool (0 KB personal Gmail / Drive)</div></div>
+        <div>
+          <span class="small mono bold">${esc(em)}</span>
+          ${lbl ? `<span class="badge badge-admin">${esc(lbl)}</span>` : '<span class="badge badge-gold">Authorized Member</span>'}
+          <span class="badge badge-pos">Active</span>
+        </div>
         <div class="email-actions">
           <button type="button" class="btn btn-sec btn-sm" data-action="copy-email-invite" data-email="${esc(em)}">Copy Invite</button>
           <a class="btn btn-sec btn-sm btn-link-sm" href="${esc(mailHref)}">Email Invite</a>
@@ -4399,6 +4601,7 @@ function vHelp() {
       </div>`;
     }).join('');
 
+  const secCodeActive = !!(recoveryCfg && recoveryCfg.passHash && recoveryCfg.salt);
   const updBadge = updateState.status === 'available'
     ? `<span class="badge badge-gold">Update Ready: v${esc(updateState.remoteVersion)}</span>`
     : updateState.status === 'latest'
@@ -4418,7 +4621,7 @@ function vHelp() {
     </div>
   </div>
 
-  <div class="card cloud-sync-card">
+  <div class="card cloud-sync-card" id="cloud-sync-card">
     <div class="card-hd">
       <div>
         <h2 class="card-title">Cloud Sync (Firebase Firestore — Multi-PC)</h2>
@@ -4448,51 +4651,66 @@ function vHelp() {
       <button type="button" id="syncNowBtn" class="btn btn-gold" data-action="sync-now"${syncBusy ? ' disabled' : ''}>${syncBusy ? 'Syncing…' : 'Sync Now / Upload Local Data'}</button>
       <button type="button" class="btn btn-sec" data-action="sign-out">${ICONS.lock} Sign Out</button>
     </div>
+
+    <div class="cloud-members-panel">
+      <div class="flex" style="justify-content:space-between;align-items:center">
+        <div>
+          <h3>Authorized Sync Emails (Other PCs / Owner / Manager Gmail IDs)</h3>
+          <div class="mut small">Add another Google email ID so that PC can sign in with its own email and sync the exact same live SRI MBS CHAINS data both ways.</div>
+        </div>
+        <span class="badge badge-gold">${invited.length + 1} / 21 Email(s)</span>
+      </div>
+      <div class="sync-box" style="margin:10px 0">
+        <div class="flex" style="justify-content:space-between;align-items:baseline">
+          <span class="sync-box-lbl" style="margin:0">Shared Cloud Storage Pool (Firebase Firestore)</span>
+          <span class="small bold">${esc(usedLabel)} / 1,024 MB (${esc(usedPctLabel)})</span>
+        </div>
+        <div class="storage-bar"><div class="storage-bar-fill ${poolBarCls}" style="width:${Math.max(0.5, usedPct).toFixed(2)}%"></div></div>
+        <div class="sync-box-sub"><b>0 KB used</b> from your personal Gmail / Google Drive! All authorized emails share this central cloud database.</div>
+      </div>
+      ${emailMgr ? `<div class="cloud-members-row">
+        <input id="invEmail" type="email" placeholder="owner@gmail.com or manager@gmail.com">
+        <input id="invLabel" type="text" maxlength="80" placeholder="Label (e.g. Owner PC, Manager PC)">
+        <button type="button" class="btn btn-sm" data-action="add-email">${ICONS.plus} Allow Email</button>
+      </div>` : `<div class="mut small mt8">Only Admin on the primary Google PC (<b>${esc(primaryEmail)}</b>) can add or remove authorized sync emails.</div>`}
+      <div class="email-list">${emailRows}</div>
+      <div class="share-link-box">
+        <code>${esc(shareUrl)}</code>
+        <button type="button" class="btn btn-sec btn-sm" data-action="copy-share-link">Copy Link</button>
+        <a class="btn btn-gold btn-sm btn-link-sm" href="${esc(waShareHref)}" target="_blank" rel="noopener noreferrer">WhatsApp Invite</a>
+        <button type="button" class="btn btn-sec btn-sm" data-action="share-snapshot">${ICONS.dl} Share Data Snapshot</button>
+      </div>
+    </div>
   </div>
 
-  <div class="card card-gold">
+  <div class="card">
     <div class="card-hd">
       <div>
-        <h2 class="card-title">${ICONS.cust}Share Data Between Emails (Shared Cloud Storage)</h2>
-        <div class="mut small" style="margin-top:2px">Add <b>Admin, Owner, and Manager Gmail IDs</b> below to share ONE central cloud database live across PCs.</div>
+        <h2 class="card-title">${ICONS.lock}Security Code (Recovery Key) &amp; Password Recovery</h2>
+        <div class="mut small" style="margin-top:2px">16-character salted PBKDF2-SHA256 hashed Security Code (<code>XXXX-XXXX-XXXX-XXXX</code>) synced live across authorized PCs — matches SBAH24.</div>
       </div>
-      <span class="badge badge-gold">${invited.length + 1} / 21 Email ID(s)</span>
+      <span class="badge ${secCodeActive ? 'badge-pos' : 'badge-warn'}">${secCodeActive ? 'Active' : 'Not Generated'}</span>
     </div>
-    <div class="sync-box" style="margin-bottom:10px">
-      <div class="flex" style="justify-content:space-between;align-items:baseline">
-        <span class="sync-box-lbl" style="margin:0">Shared Cloud Storage Pool (Firebase Firestore)</span>
-        <span class="small bold">${esc(usedLabel)} / 1,024 MB (${esc(usedPctLabel)})</span>
-      </div>
-      <div class="storage-bar"><div class="storage-bar-fill ${poolBarCls}" style="width:${Math.max(0.5, usedPct).toFixed(2)}%"></div></div>
-      <div class="sync-box-sub"><b>0 KB used</b> from your personal Gmail / Google Drive! Admin, Owner &amp; Manager all share this central cloud storage pool — no one's email storage fills up.</div>
+    <div class="mut small mb8">Use this one-time Security Code on the Login screen (<b>Forgot Admin Password? Use Security Code</b>) if you ever forget the Admin password. The code itself is never stored in plain text.</div>
+    <div class="flex">
+      ${emailMgr ? `<button type="button" class="btn ${secCodeActive ? 'btn-sec' : 'btn-gold'} btn-sm" data-action="gen-sec-code">${ICONS.lock} ${secCodeActive ? 'Regenerate Security Code' : 'Generate Security Code'}</button>` : `<span class="mut small">Only Admin on the primary Google PC can generate or regenerate the Security Code.</span>`}
     </div>
-    <div class="share-link-box">
-      <code>${esc(shareUrl)}</code>
-      <button type="button" class="btn btn-sec btn-sm" data-action="copy-share-link">Copy Link</button>
-      <a class="btn btn-gold btn-sm btn-link-sm" href="${esc(waShareHref)}" target="_blank" rel="noopener noreferrer">WhatsApp Invite</a>
-      <button type="button" class="btn btn-sec btn-sm" data-action="share-snapshot">${ICONS.dl} Share Data Snapshot</button>
-    </div>
-    <div class="email-list">${emailRows}</div>
-    ${emailMgr ? `<div class="row-tight mt8">
-      <input id="invEmail" type="email" placeholder="owner@gmail.com or manager@gmail.com" style="margin:0">
-      <button type="button" class="btn btn-gold btn-sm" data-action="add-email">${ICONS.plus} Authorize &amp; Share</button>
-    </div>
-    <div class="mut small mt8"><b>How to connect Owner / Manager PC:</b> (1) Add their Gmail ID above &amp; click <b>Authorize &amp; Share</b>. (2) Send them the <b>Copy Link</b> / <b>WhatsApp Invite</b> / <b>Email Invite</b>. (3) They sign in with their Gmail and enter their User ID &amp; Password.</div>` : `<div class="mut small mt8">Only Admin on the primary Google PC (<b>${esc(primaryEmail)}</b>) can add or remove shared emails.</div>`}
   </div>
 
   <div class="grid-2">
     <div class="card">
-      <div class="card-hd"><h2 class="card-title">${ICONS.dl}Backup, Restore &amp; Reset</h2>${backupAgeDays !== null ? `<span class="badge ${backupAgeDays > 7 ? 'badge-warn' : 'badge-pos'}">Last: ${backupAgeDays === 0 ? 'Today' : backupAgeDays + 'd ago'}</span>` : '<span class="badge badge-mut">Optional local copy</span>'}</div>
+      <div class="card-hd"><h2 class="card-title">${ICONS.dl}Backup &amp; Restore</h2>${backupAgeDays !== null ? `<span class="badge ${backupAgeDays > 7 ? 'badge-warn' : 'badge-pos'}">Last: ${backupAgeDays === 0 ? 'Today' : backupAgeDays + 'd ago'}</span>` : '<span class="badge badge-mut">SHA-256 integrity verified</span>'}</div>
       ${backupFull ? `<div class="mut small mb8">Last backup downloaded: <b>${esc(backupFull)}</b></div>` : ''}
-      <div class="mut small mb8">Your ledger is continuously saved in the cloud. Download a JSON copy anytime for extra safety. Importing backups or resetting data requires the primary Google PC.</div>
+      <div class="mut small mb8">Encrypted backups (<code>.mbs.enc</code>) use <b>AES-256-GCM</b> with your password so your business data stays private even if a file is shared.</div>
       <div class="flex mb12">
-        <button type="button" class="btn btn-sm" data-action="export-plain">${ICONS.dl} Download JSON Backup</button>
-        ${resetMgr ? `<button type="button" class="btn btn-danger btn-sm" data-action="reset-fresh">${ICONS.trash} Clear All Data (Fresh Start)</button>` : ''}
+        <button type="button" class="btn btn-sm" data-action="export-enc">${ICONS.lock} Download Encrypted Backup</button>
+        <button type="button" class="btn btn-sec btn-sm" data-action="export-plain">${ICONS.dl} Download Standard JSON</button>
+        ${resetMgr ? `<button type="button" class="btn btn-danger btn-sm" data-action="reset-fresh">${ICONS.trash} Clear All Data</button>` : ''}
       </div>
-      ${resetMgr ? `<label class="fl" for="bkFile">Import JSON Backup into Cloud</label>
-      <input type="file" id="bkFile" accept=".json,.txt" data-change="restore-file">
-      <label class="fl" for="rs">Or Paste Backup JSON</label>
-      <textarea id="rs" rows="2" placeholder="Paste JSON backup here"></textarea>
+      ${resetMgr ? `<label class="fl" for="bkFile">Restore Backup (<code>.json</code> or <code>.mbs.enc</code>)</label>
+      <input type="file" id="bkFile" accept=".json,.enc,.txt" data-change="restore-file">
+      <label class="fl" for="rs">Or Paste Backup JSON / Encrypted Text</label>
+      <textarea id="rs" rows="2" placeholder="Paste JSON or encrypted backup here"></textarea>
       <button type="button" class="btn btn-sec btn-sm" data-action="restore-text">${ICONS.ul} Validate &amp; Import</button>` : ''}
     </div>
 
@@ -4706,16 +4924,34 @@ async function handleChangeMyPassword() {
 async function addInvitedEmail() {
   if (!canManageEmails()) return toast('Only Admin on the primary Google PC can authorize sharing emails.', 'err');
   const raw = ($('#invEmail') ? $('#invEmail').value : '').trim().toLowerCase();
+  const label = clean($('#invLabel') ? $('#invLabel').value : '', 80);
   if (!safeEmail(raw)) return toast('Enter a valid Google email address.', 'err');
-  if (raw === activeShopMeta.ownerEmail) return toast('That email is already the owner email.', 'info');
+  if (raw === activeShopMeta.ownerEmail) return toast('That email is already the primary owner email.', 'info');
   const cur = activeShopMeta.invitedEmails || [];
-  if (cur.includes(raw)) return toast('That email is already authorized.', 'info');
+  if (cur.includes(raw)) {
+    if (label) {
+      try {
+        const nextLabels = { ...emailLabels, [raw]: label };
+        emailLabels = await window.SMBSCloud.saveEmailLabelsConfig(activeShopId, nextLabels);
+        toast(`Updated label for ${raw}.`, 'ok');
+        render();
+      } catch (err) {
+        toast('Could not update label: ' + ((err && err.error) || 'error'), 'err');
+      }
+      return;
+    }
+    return toast('That email is already authorized.', 'info');
+  }
   if (cur.length >= 20) return toast('Maximum 20 authorized email IDs reached.', 'err');
   try {
     const next = await window.SMBSCloud.updateInvitedEmails(activeShopId, [...cur, raw]);
     activeShopMeta.invitedEmails = next;
-    audit(`Authorized sharing email added: ${raw}`, 'security');
-    toast(`${raw} can now connect a PC and share this ledger live!`, 'ok');
+    if (label) {
+      const nextLabels = { ...emailLabels, [raw]: label };
+      emailLabels = await window.SMBSCloud.saveEmailLabelsConfig(activeShopId, nextLabels);
+    }
+    audit(`Authorized sync email added: ${raw}${label ? ' (' + label + ')' : ''}`, 'security');
+    toast(`${raw} can now sign in and share this ledger live!`, 'ok');
     render();
   } catch (err) {
     toast('Could not add email: ' + ((err && err.error) || 'error'), 'err');
@@ -4734,7 +4970,12 @@ async function removeInvitedEmail(email) {
       try {
         const saved = await window.SMBSCloud.updateInvitedEmails(activeShopId, next);
         activeShopMeta.invitedEmails = saved;
-        audit(`Authorized sharing email removed: ${email}`, 'security');
+        if (emailLabels[email]) {
+          const nextLabels = { ...emailLabels };
+          delete nextLabels[email];
+          emailLabels = await window.SMBSCloud.saveEmailLabelsConfig(activeShopId, nextLabels);
+        }
+        audit(`Authorized sync email removed: ${email}`, 'security');
         toast(`Removed ${email}.`, 'ok');
         closeModal(); render();
       } catch (err) {
@@ -4770,40 +5011,115 @@ function confirmResetFresh() {
   });
 }
 
-function exportPlainBackup() {
+async function exportPlainBackup() {
   if (requireAdmin('Only Admin can export full JSON backups.')) return;
   const clone = JSON.parse(JSON.stringify(D));
+  try {
+    if (window.crypto && window.crypto.subtle) {
+      clone._meta = { app: 'SRIMBSCHAINS', v: APP_VERSION, at: new Date().toISOString(), checksum: await computeChecksumHex(clone) };
+    }
+  } catch {}
   D.lastBackupAt = new Date().toISOString();
-  audit('Exported JSON backup', 'security');
+  audit('Exported checksummed JSON backup', 'security');
   downloadBlob(JSON.stringify(clone, null, 2), `SRI_MBS_CHAINS_backup_${today()}.json`, 'application/json');
-  toast('JSON backup downloaded.', 'ok');
+  toast('Standard JSON backup downloaded.', 'ok');
   render();
 }
 
-function handleBackupText(raw) {
-  if (!canResetData()) return toast('Only Admin on the primary Google PC can import JSON backups.', 'err');
-  if (!raw || raw.length > MAX_BACKUP_BYTES) return toast('Backup file is empty or exceeds 5 MB limit.', 'err');
-  let obj;
-  try { obj = JSON.parse(raw); } catch { return toast('Invalid JSON backup file.', 'err'); }
-  if (obj && obj.format === 'SMBS-ENC-BACKUP') {
-    return toast('Use a plain JSON backup export to import into cloud sync.', 'warn');
-  }
+function exportEncryptedBackup() {
+  if (requireAdmin('Only Admin can export encrypted backups.')) return;
+  openModal({
+    title: 'Create Encrypted Backup (AES-256-GCM)',
+    body: 'Enter a strong password (minimum 6 characters). The file (.mbs.enc) is encrypted with AES-256-GCM and SHA-256 checksum verified.',
+    confirmText: 'Encrypt & Download',
+    inputLabel: 'Backup Password',
+    inputType: 'password',
+    inputPlaceholder: 'Min 6 characters',
+    onConfirm: async val => {
+      const pw = String(val || '');
+      if (pw.length < 6) { setT('modalErr', 'Password must be at least 6 characters.'); return; }
+      try {
+        const clone = JSON.parse(JSON.stringify(D));
+        const checksum = await computeChecksumHex(clone);
+        clone._meta = { app: 'SRIMBSCHAINS', v: APP_VERSION, at: new Date().toISOString(), checksum };
+        const enc = await encryptBackupAES(clone, pw);
+        D.lastBackupAt = new Date().toISOString();
+        audit('Exported AES-256-GCM encrypted backup', 'security');
+        downloadBlob(enc, `SRI_MBS_CHAINS_backup_${today()}.mbs.enc`, 'application/json');
+        closeModal();
+        toast('Encrypted backup (.mbs.enc) downloaded!', 'ok');
+        render();
+      } catch (err) {
+        setT('modalErr', (err && err.message) || 'Encryption failed.');
+      }
+    }
+  });
+}
+
+async function processRestoredBackupObj(obj, checkMsg) {
   if (!obj || !Array.isArray(obj.customers) || !Array.isArray(obj.stock)) {
     return toast('Backup is missing customers or stock arrays.', 'err');
   }
   const norm = normalizeData(obj);
   openModal({
-    title: 'Import JSON Backup?',
-    body: `Preview: ${norm.customers.length} customers · ${norm.stock.length} stock SKUs · ${norm.bills.length} bills · date ${norm.asOf}. Importing will sync these records to all authorized PCs.`,
+    title: 'Confirm Restore Backup?',
+    body: `Preview: ${norm.customers.length} customers · ${norm.stock.length} stock SKUs · ${norm.bills.length} bills · date ${norm.asOf}. Integrity: ${checkMsg}. Importing will sync these records to all authorized PCs.`,
     confirmText: 'Import & Sync', danger: true,
     onConfirm: async () => {
       norm.audit = [];
       D = norm;
-      audit(`Imported JSON backup (${D.bills.length} bills, ${D.stock.length} SKUs)`, 'security');
+      audit(`Restored backup (${D.bills.length} bills, ${D.stock.length} SKUs; ${checkMsg})`, 'security');
       closeModal(); render();
-      toast('Backup imported and syncing to cloud!', 'ok');
+      toast('Backup restored and syncing to cloud!', 'ok');
     }
   });
+}
+
+async function handleBackupText(raw) {
+  if (!canResetData()) return toast('Only Admin on the primary Google PC can import backups.', 'err');
+  if (!raw || raw.length > MAX_BACKUP_BYTES) return toast('Backup file is empty or exceeds 5 MB limit.', 'err');
+  let obj;
+  try { obj = JSON.parse(raw); } catch { return toast('Invalid backup file format.', 'err'); }
+  if (obj && obj.format === 'SMBS-ENCRYPTED-BACKUP') {
+    openModal({
+      title: 'Decrypt Encrypted Backup (.mbs.enc)',
+      body: 'Enter the password used when this encrypted backup was created.',
+      confirmText: 'Decrypt & Preview',
+      inputLabel: 'Backup Password',
+      inputType: 'password',
+      inputPlaceholder: 'Enter backup password',
+      onConfirm: async pw => {
+        try {
+          const dec = await decryptBackupAES(raw, pw);
+          let checkMsg = 'Decrypted (no checksum)';
+          if (dec && dec._meta && dec._meta.checksum && window.crypto && window.crypto.subtle) {
+            const copy = { ...dec };
+            delete copy._meta;
+            const calc = await computeChecksumHex(copy);
+            checkMsg = timingSafeEqualHex(calc, dec._meta.checksum) ? 'SHA-256 Checksum Verified' : 'Checksum mismatch';
+          }
+          closeModal();
+          await processRestoredBackupObj(dec, checkMsg);
+        } catch {
+          setT('modalErr', 'Wrong password or corrupted encrypted backup file.');
+        }
+      }
+    });
+    return;
+  }
+  if (obj && obj.format === 'SMBS-ENC-BACKUP') {
+    return toast('Legacy backup format not supported. Use .json or .mbs.enc.', 'warn');
+  }
+  let checkMsg = 'Standard JSON';
+  if (obj && obj._meta && obj._meta.checksum && window.crypto && window.crypto.subtle) {
+    try {
+      const copy = { ...obj };
+      delete copy._meta;
+      const calc = await computeChecksumHex(copy);
+      checkMsg = timingSafeEqualHex(calc, obj._meta.checksum) ? 'SHA-256 Checksum Verified' : 'Checksum mismatch';
+    } catch {}
+  }
+  await processRestoredBackupObj(obj, checkMsg);
 }
 
 /* ---------- Isolated Print Preview & Vector PDF Label Printer (Edge/Chrome & Thermal Safe) ---------- */
@@ -5219,6 +5535,10 @@ document.addEventListener('click', ev => {
     case 'sync-now': forceSyncNow(); break;
     case 'check-update': checkForAppUpdate(); break;
     case 'reload-app': window.location.reload(); break;
+    case 'gen-sec-code': handleGenSecurityCode(); break;
+    case 'copy-sec-code': copyToClipboard(btn.dataset.code || '', 'Security Code copied! Keep it in a safe place.'); break;
+    case 'forgot-admin-pw': handleForgotAdminPassword(); break;
+    case 'export-enc': exportEncryptedBackup(); break;
     case 'export-plain': exportPlainBackup(); break;
     case 'restore-text': handleBackupText(($('#rs').value || '').trim()); break;
     case 'audit-cat': auditCat = btn.dataset.cat; render(); break;

@@ -393,6 +393,78 @@ async function deleteShopUser(shopId, username) {
   }
 }
 
+function subscribeShopConfig(shopId, { onRecovery, onEmailLabels, onError }) {
+  if (!db || !shopId) return () => {};
+  const unsubs = [];
+  unsubs.push(onSnapshot(
+    doc(db, 'shops', shopId, 'config', 'recovery'),
+    snap => {
+      if (onRecovery) onRecovery(snap.exists() ? snap.data() : null);
+    },
+    err => {
+      const info = handleFirestoreError(err, OperationType.GET, `shops/${shopId}/config/recovery`);
+      if (onError) onError(info);
+    }
+  ));
+  unsubs.push(onSnapshot(
+    doc(db, 'shops', shopId, 'config', 'email_labels'),
+    snap => {
+      if (onEmailLabels) onEmailLabels(snap.exists() && snap.data().labels ? snap.data().labels : {});
+    },
+    err => {
+      const info = handleFirestoreError(err, OperationType.GET, `shops/${shopId}/config/email_labels`);
+      if (onError) onError(info);
+    }
+  ));
+  return () => {
+    for (const u of unsubs) {
+      try { u(); } catch {}
+    }
+  };
+}
+
+async function saveRecoveryKeyConfig(shopId, hashedObj) {
+  if (!db || !auth || !auth.currentUser || !shopId) throw new Error('Sign in required.');
+  const emailLower = (auth.currentUser.email || '').trim().toLowerCase();
+  const ref = doc(db, 'shops', shopId, 'config', 'recovery');
+  try {
+    await setDoc(ref, {
+      fid: 'recovery',
+      salt: hashedObj.salt,
+      passHash: hashedObj.passHash,
+      iterations: hashedObj.iterations,
+      updatedAt: serverTimestamp(),
+      updatedBy: emailLower
+    });
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.WRITE, `shops/${shopId}/config/recovery`);
+  }
+}
+
+async function saveEmailLabelsConfig(shopId, labelsMap) {
+  if (!db || !auth || !auth.currentUser || !shopId) throw new Error('Sign in required.');
+  const emailLower = (auth.currentUser.email || '').trim().toLowerCase();
+  const clean = {};
+  const keys = Object.keys(labelsMap || {}).slice(0, 25);
+  for (const k of keys) {
+    const em = String(k || '').trim().toLowerCase();
+    const lbl = String(labelsMap[k] || '').trim().slice(0, 80);
+    if (em && lbl) clean[em] = lbl;
+  }
+  const ref = doc(db, 'shops', shopId, 'config', 'email_labels');
+  try {
+    await setDoc(ref, {
+      fid: 'email_labels',
+      labels: clean,
+      updatedAt: serverTimestamp(),
+      updatedBy: emailLower
+    });
+    return clean;
+  } catch (err) {
+    throw handleFirestoreError(err, OperationType.WRITE, `shops/${shopId}/config/email_labels`);
+  }
+}
+
 window.SMBSCloud = {
   OperationType,
   init,
@@ -405,6 +477,9 @@ window.SMBSCloud = {
   updateInvitedEmails,
   subscribeShop,
   subscribeUsers,
+  subscribeShopConfig,
+  saveRecoveryKeyConfig,
+  saveEmailLabelsConfig,
   createShopUser,
   updateShopUser,
   deleteShopUser,

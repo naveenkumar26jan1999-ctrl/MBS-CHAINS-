@@ -18,6 +18,9 @@ rules_version = '2';
 //   Subcollection /shops/{shopId}/activity/{docId}  -> fid==docId, kind ('rec'|'log'|'audit', immutable), date, actor (==callerEmail() when audit), label, amount (==0 when audit), detail, seq, updatedAt, updatedBy
 //   Subcollection /shops/{shopId}/history/{docId}   -> fid==docId==date (YYYY-MM-DD), pendY, pendT, groups (<=500), updatedAt, updatedBy
 //   Subcollection /shops/{shopId}/users/{docId}     -> fid==docId==username (lowercase a-z0-9._- 3..32), displayName, role ('admin'|'owner'|'manager'|'staff'), active (bool), salt (32 hex), passHash (64 hex PBKDF2-SHA256), iterations (100000..500000), mustChangePassword (bool), createdAt (immutable), updatedAt, updatedBy
+//   Subcollection /shops/{shopId}/config/{docId}    -> singleton config docs ('recovery' | 'email_labels'):
+//     - recovery: fid=='recovery', salt (32 hex), passHash (64 hex PBKDF2-SHA256), iterations (100000..500000), updatedAt, updatedBy
+//     - email_labels: fid=='email_labels', labels (map<=25 of key string 1..320 -> label string<=80), updatedAt, updatedBy
 //
 // Access Matrix:
 //   /shops/{shopId}:
@@ -38,6 +41,11 @@ rules_version = '2';
 //     create:    owner (any role) OR shop member (role == 'staff' only); createdAt == request.time
 //     update:    owner (any role) OR shop member (only existing & resulting role == 'staff'); fid/username/createdAt immutable
 //     delete:    owner (any role) OR shop member (existing role == 'staff' only)
+//   /shops/{shopId}/config/{docId}:
+//     get:            shop member (docId in ['recovery', 'email_labels']; needed for Security Code verification & PC labels on authorized PCs)
+//     list:           denied (false)
+//     create, update: owner only, docId in ['recovery', 'email_labels'], strict schema validation
+//     delete:         owner only, docId in ['recovery', 'email_labels']
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -426,6 +434,62 @@ service cloud.firestore {
         && isValidMeta(data);
     }
 
+    function isValidRecoveryConfig(data) {
+      return hasRequiredFields(data, ['fid', 'salt', 'passHash', 'iterations', 'updatedAt', 'updatedBy'])
+        && hasOnlyAllowedFields(data, ['fid', 'salt', 'passHash', 'iterations', 'updatedAt', 'updatedBy'])
+        && data.fid is string
+        && data.fid == 'recovery'
+        && isHex32(data.salt)
+        && isHex64(data.passHash)
+        && isFiniteInt(data.iterations, 100000, 500000)
+        && isValidMeta(data);
+    }
+
+    function isLabelPair(k, v) {
+      return k is string && k.size() > 0 && k.size() <= 320
+        && v is string && v.size() <= 80;
+    }
+
+    function isValidEmailLabelEntries(keys, vals) {
+      let n = keys.size();
+      return (n <= 0 || isLabelPair(keys[0], vals[0]))
+        && (n <= 1 || isLabelPair(keys[1], vals[1]))
+        && (n <= 2 || isLabelPair(keys[2], vals[2]))
+        && (n <= 3 || isLabelPair(keys[3], vals[3]))
+        && (n <= 4 || isLabelPair(keys[4], vals[4]))
+        && (n <= 5 || isLabelPair(keys[5], vals[5]))
+        && (n <= 6 || isLabelPair(keys[6], vals[6]))
+        && (n <= 7 || isLabelPair(keys[7], vals[7]))
+        && (n <= 8 || isLabelPair(keys[8], vals[8]))
+        && (n <= 9 || isLabelPair(keys[9], vals[9]))
+        && (n <= 10 || isLabelPair(keys[10], vals[10]))
+        && (n <= 11 || isLabelPair(keys[11], vals[11]))
+        && (n <= 12 || isLabelPair(keys[12], vals[12]))
+        && (n <= 13 || isLabelPair(keys[13], vals[13]))
+        && (n <= 14 || isLabelPair(keys[14], vals[14]))
+        && (n <= 15 || isLabelPair(keys[15], vals[15]))
+        && (n <= 16 || isLabelPair(keys[16], vals[16]))
+        && (n <= 17 || isLabelPair(keys[17], vals[17]))
+        && (n <= 18 || isLabelPair(keys[18], vals[18]))
+        && (n <= 19 || isLabelPair(keys[19], vals[19]))
+        && (n <= 20 || isLabelPair(keys[20], vals[20]))
+        && (n <= 21 || isLabelPair(keys[21], vals[21]))
+        && (n <= 22 || isLabelPair(keys[22], vals[22]))
+        && (n <= 23 || isLabelPair(keys[23], vals[23]))
+        && (n <= 24 || isLabelPair(keys[24], vals[24]));
+    }
+
+    function isValidEmailLabelsConfig(data) {
+      return hasRequiredFields(data, ['fid', 'labels', 'updatedAt', 'updatedBy'])
+        && hasOnlyAllowedFields(data, ['fid', 'labels', 'updatedAt', 'updatedBy'])
+        && data.fid is string
+        && data.fid == 'email_labels'
+        && data.labels is map
+        && data.labels.size() <= 25
+        && isValidEmailLabelEntries(data.labels.keys(), data.labels.values())
+        && isValidMeta(data);
+    }
+
     match /shops/{shopId} {
       allow get: if isShopMemberDocGet(resource.data);
       allow list: if isAuthenticated() && (
@@ -534,6 +598,16 @@ service cloud.firestore {
           );
         allow delete: if isShopOwner(shopId)
           || (isShopMember(shopId) && resource.data.role == 'staff');
+      }
+
+      match /config/{docId} {
+        allow get: if isShopMember(shopId) && docId in ['recovery', 'email_labels'];
+        allow list: if false;
+        allow create, update: if isShopOwner(shopId) && (
+          (docId == 'recovery' && isValidRecoveryConfig(request.resource.data))
+          || (docId == 'email_labels' && isValidEmailLabelsConfig(request.resource.data))
+        );
+        allow delete: if isShopOwner(shopId) && docId in ['recovery', 'email_labels'];
       }
     }
 

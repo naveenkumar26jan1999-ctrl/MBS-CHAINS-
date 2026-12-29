@@ -1,5 +1,5 @@
 {
-  "version": "2.6.0",
+  "version": "2.7.0",
   "updated": "2026-12-29",
-  "notes": "Shared Cloud Storage Pool meter (0 KB personal Gmail/Drive used), Email-to-Email sharing & invite links (Copy/WhatsApp/Email), safer join screen for Owner & Manager"
+  "notes": "SBAH24-style inline Authorized Sync Emails (with Label + Allow Email), Security Code / Recovery Key (XXXX-XXXX-XXXX-XXXX) synced in cloud, Forgot Admin Password recovery, and AES-256-GCM encrypted backups (.mbs.enc)"
 }
