@@ -754,7 +754,7 @@ let loginFails = 0;
 let loginLockUntil = 0;
 const SESSION_KEY = 'SMBS_USER_SESSION_V1';
 const PBKDF2_ITERS = 150000;
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.5.0';
 const APP_UPDATED = '2026-12-29';
 let cloudInfo = { projectId: '', firestoreDatabaseId: '', authDomain: '' };
 let syncState = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
@@ -819,21 +819,24 @@ let dr = emptyDraft();
 
 const SET = () => D.set;
 const isGoogleOwner = () => !!authUser && !!activeShopMeta && activeShopMeta.ownerId === authUser.uid;
-const isOwner = () => !!me && me.role === 'owner';
 const isAdmin = () => !!me && me.role === 'admin';
+const isOwner = () => !!me && me.role === 'owner';
+const isManager = () => !!me && me.role === 'manager';
 const isStaff = () => !!me && me.role === 'staff';
-const canSeeProfit = () => isOwner() || isAdmin();
-const canManageData = () => isOwner() || isAdmin();
-const canManageTeam = () => isOwner() || isAdmin();
-const canManageEmails = () => isOwner() && isGoogleOwner();
-const canResetData = () => isOwner() && isGoogleOwner();
+const hasFullControl = () => isAdmin();
+const canSeeProfit = () => isAdmin() || isOwner() || isManager();
+const canManageData = () => isAdmin() || isOwner() || isManager();
+const canManageTeam = () => isAdmin() || isOwner() || isManager();
+const canSeeAuditLog = () => isAdmin() || isOwner();
+const canManageEmails = () => isAdmin() && isGoogleOwner();
+const canResetData = () => isAdmin() && isGoogleOwner();
 const canEditUserDoc = u => {
   if (!u || !canManageTeam()) return false;
-  if (isOwner() && isGoogleOwner()) return true;
+  if (isAdmin() && isGoogleOwner()) return true;
   return u.role === 'staff';
 };
-const roleLabel = r => r === 'owner' ? 'Owner' : r === 'admin' ? 'Admin' : 'Staff';
-const roleBadgeClass = r => r === 'owner' ? 'badge-pos' : r === 'admin' ? 'badge-admin' : 'badge-mut';
+const roleLabel = r => r === 'admin' ? 'Admin' : r === 'owner' ? 'Owner' : r === 'manager' ? 'Manager' : 'Staff';
+const roleBadgeClass = r => r === 'admin' ? 'badge-pos' : r === 'owner' ? 'badge-admin' : r === 'manager' ? 'badge-mgr' : 'badge-mut';
 const validUsername = u => /^[a-z0-9._-]{3,32}$/.test(String(u || '').trim().toLowerCase());
 
 function bytesToHex(buf) {
@@ -1133,6 +1136,7 @@ function queueSave() {
 
 async function forceSyncNow() {
   if (requireAuth()) return;
+  if (!hasFullControl()) return toast('Only Admin can manage Cloud Sync.', 'err');
   if (!activeShopId || !authUser || !D) return toast('Connect your Google email first.', 'err');
   if (syncBusy) return;
   syncBusy = true;
@@ -1184,6 +1188,7 @@ async function forceSyncNow() {
 }
 
 async function checkForAppUpdate() {
+  if (!hasFullControl()) return toast('Only Admin can check or apply updates.', 'err');
   if (updateState.checking) return;
   updateState.checking = true;
   render();
@@ -1433,14 +1438,17 @@ function requireAuth() {
 function requireManager(m) {
   if (requireAuth()) return true;
   if (canManageData()) return false;
-  toast(m || 'Only Owner or Admin can do this.', 'err');
+  toast(m || 'Only Admin, Owner, or Manager can do this.', 'err');
+  return true;
+}
+function requireAdmin(m) {
+  if (requireAuth()) return true;
+  if (isAdmin()) return false;
+  toast(m || 'Only Admin has full control for this action.', 'err');
   return true;
 }
 function requireOwner(m) {
-  if (requireAuth()) return true;
-  if (isOwner()) return false;
-  toast(m || 'Only the Owner can do this.', 'err');
-  return true;
+  return requireAdmin(m);
 }
 
 /* ---------- Google Email Sharing, Shop Workspace & User ID Flows ---------- */
@@ -1658,7 +1666,7 @@ async function handleCreateFreshShop() {
   try {
     const created = await window.SMBSCloud.createShop(authUser, nm);
     userShops = [created, ...userShops];
-    toast('Fresh shop ledger created! Next, set your Owner User ID & Password.', 'ok');
+    toast('Fresh shop ledger created! Next, set your Admin User ID & Password.', 'ok');
     openShop(created);
   } catch (err) {
     authErr = (err && err.error) ? err.error : 'Could not create shop ledger.';
@@ -1669,29 +1677,29 @@ async function handleCreateFreshShop() {
 async function handleInitialOwnerSetup() {
   userLoginErr = '';
   const uname = ($('#setupUser') ? $('#setupUser').value : '').trim().toLowerCase();
-  const dname = ($('#setupName') ? $('#setupName').value : '').trim() || 'Shop Owner';
+  const dname = ($('#setupName') ? $('#setupName').value : '').trim() || 'Shop Admin';
   const pw = $('#setupPass') ? $('#setupPass').value : '';
   const pw2 = $('#setupPass2') ? $('#setupPass2').value : '';
   if (!validUsername(uname)) { userLoginErr = 'User ID must be 3–32 characters (letters, numbers, dot, _ or -).'; return render(); }
   if (pw.length < 6) { userLoginErr = 'Password must be at least 6 characters.'; return render(); }
   if (pw !== pw2) { userLoginErr = 'Passwords do not match.'; return render(); }
   const btn = $('#setupSubmitBtn');
-  if (btn) { btn.disabled = true; btn.textContent = 'Creating Owner ID…'; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Creating Admin ID…'; }
   try {
     const hashed = await hashNewPassword(pw);
     await window.SMBSCloud.createShopUser(activeShopId, {
       username: uname,
       displayName: dname,
-      role: 'owner',
+      role: 'admin',
       active: true,
       mustChangePassword: false,
       ...hashed
     });
     loginFails = 0; loginLockUntil = 0;
-    toast(`Owner ID "${uname}" created! Opening ledger…`, 'ok');
-    startShopLedger({ username: uname, displayName: dname, role: 'owner', forceChange: false });
+    toast(`Admin ID "${uname}" created! Opening ledger…`, 'ok');
+    startShopLedger({ username: uname, displayName: dname, role: 'admin', forceChange: false });
   } catch (err) {
-    userLoginErr = (err && err.error) ? err.error : ((err && err.message) || 'Could not create Owner ID.');
+    userLoginErr = (err && err.error) ? err.error : ((err && err.message) || 'Could not create Admin ID.');
     render();
   }
 }
@@ -1760,7 +1768,7 @@ async function handleForcePasswordChange() {
     toast('Password updated! Opening ledger…', 'ok');
     startShopLedger(shopSession);
   } catch (err) {
-    userLoginErr = (err && err.error) ? err.error : 'Only the Owner\'s Google PC can update Owner/Admin passwords.';
+    userLoginErr = (err && err.error) ? err.error : 'Only the primary Google PC can update Admin, Owner, or Manager passwords.';
     render();
   }
 }
@@ -1861,28 +1869,28 @@ function authHTML() {
     if (!isGoogleOwner()) {
       return `<div class="auth-shell"><div class="auth-card">
         <div class="auth-brand"><div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div><h2>Setup Pending</h2><p>Connected via ${esc(authUser.email || '')}</p></div>
-        <div class="vault-note">${ICONS.lock}<div>The shop owner has not created the initial <b>Owner User ID &amp; Password</b> yet. Ask the owner to sign in on their PC once to finish setup.</div></div>
+        <div class="vault-note">${ICONS.lock}<div>The shop admin has not created the initial <b>Admin User ID &amp; Password</b> yet. Ask the admin to sign in on the owner PC once to finish setup.</div></div>
         <div class="conn-bar"><span>Email: ${esc(authUser.email || '')}</span><button type="button" class="btn btn-sec btn-sm" data-action="sign-out">Disconnect</button></div>
       </div></div>`;
     }
     return `<div class="auth-shell"><div class="auth-card">
       <div class="auth-brand">
         <div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div>
-        <h2>Create Owner Login</h2>
-        <p>Set your User ID &amp; Password to open the ledger</p>
+        <h2>Create Admin Login</h2>
+        <p>Set your full-control User ID &amp; Password to open the ledger</p>
       </div>
-      <div class="vault-note">${ICONS.help}<div>Your Google Email (<b>${esc(authUser.email || '')}</b>) handles cloud sharing across PCs. Create your <b>Owner User ID &amp; Password</b> below; after this, you can add <b>Admin</b> and <b>Staff</b> IDs under <b>Security</b>.</div></div>
+      <div class="vault-note">${ICONS.help}<div>Your Google Email (<b>${esc(authUser.email || '')}</b>) handles cloud sharing across PCs. Create your <b>Admin User ID &amp; Password</b> below; after this, you can add <b>Owner</b>, <b>Manager</b>, and <b>Staff</b> IDs under <b>Sync &amp; Security</b>.</div></div>
       ${userLoginErr ? `<div class="alert alert-err" role="alert">${ICONS.warn}<div>${esc(userLoginErr)}</div></div>` : ''}
       <form data-submit="setup-owner">
-        <label class="fl" for="setupUser">Owner User ID</label>
-        <input id="setupUser" value="owner" autocomplete="username" minlength="3" maxlength="32" placeholder="e.g. owner or mbsadmin" required>
+        <label class="fl" for="setupUser">Admin User ID</label>
+        <input id="setupUser" value="admin" autocomplete="username" minlength="3" maxlength="32" placeholder="e.g. admin or mbsadmin" required>
         <label class="fl" for="setupName">Display Name</label>
-        <input id="setupName" value="Shop Owner" maxlength="80" placeholder="Owner name" required>
+        <input id="setupName" value="Shop Admin" maxlength="80" placeholder="Admin name" required>
         <label class="fl" for="setupPass">Password (min 6 characters)</label>
         <div class="pw-wrap"><input id="setupPass" type="password" autocomplete="new-password" minlength="6" placeholder="Create password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="setupPass" aria-label="Show password">${ICONS.eye}</button></div>
         <label class="fl" for="setupPass2">Confirm Password</label>
         <div class="pw-wrap"><input id="setupPass2" type="password" autocomplete="new-password" minlength="6" placeholder="Re-enter password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="setupPass2" aria-label="Show password">${ICONS.eye}</button></div>
-        <button id="setupSubmitBtn" type="submit" class="btn btn-block mt8">${ICONS.lock} Create Owner ID &amp; Open Ledger</button>
+        <button id="setupSubmitBtn" type="submit" class="btn btn-block mt8">${ICONS.lock} Create Admin ID &amp; Open Ledger</button>
       </form>
       <div class="conn-bar">
         <span>Cloud email: ${esc(authUser.email || '')}</span>
@@ -1921,7 +1929,7 @@ function authHTML() {
     ${userLoginErr ? `<div class="alert alert-err" role="alert">${ICONS.warn}<div>${esc(userLoginErr)}</div></div>` : ''}
     <form data-submit="user-login">
       <label class="fl" for="loginUser">User ID</label>
-      <input id="loginUser" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="e.g. owner, admin, staff1" required>
+      <input id="loginUser" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="e.g. admin, owner, manager, staff1" required>
       <label class="fl" for="loginPass">Password</label>
       <div class="pw-wrap"><input id="loginPass" type="password" autocomplete="current-password" placeholder="Enter password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="loginPass" aria-label="Show password">${ICONS.eye}</button></div>
       <button id="loginSubmitBtn" type="submit" class="btn btn-block mt8">${ICONS.lock} Sign In</button>
@@ -1957,9 +1965,21 @@ function renderHeader() {
   if (!me || !D || !activeShopId || !shopSession || shopSession.forceChange) { hdr.innerHTML = ''; hdr.classList.add('hidden'); return; }
   hdr.classList.remove('hidden');
   const isDark = getTheme() === 'dark' || (getTheme() === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme:dark)').matches);
-  const nav = TABS.map(([id, label, ic]) =>
-    `<button type="button" role="tab" aria-selected="${tab === id || (id === 'bills' && tab === 'inv')}" class="nav-btn${tab === id || (id === 'bills' && tab === 'inv') ? ' on' : ''}" data-action="go" data-tab="${id}">${ICONS[ic]}<span>${esc(label)}</span></button>`
-  ).join('');
+  const adm = isAdmin();
+  const nav = TABS.map(([id, label, ic]) => {
+    let lbl = label, iconKey = ic;
+    if (id === 'help') {
+      if (adm) { lbl = 'Sync & Security'; iconKey = 'help'; }
+      else if (isOwner()) { lbl = 'Users & Activity'; iconKey = 'cust'; }
+      else if (isManager()) { lbl = 'Users'; iconKey = 'cust'; }
+      else { lbl = 'My Password'; iconKey = 'lock'; }
+    }
+    return `<button type="button" role="tab" aria-selected="${tab === id || (id === 'bills' && tab === 'inv')}" class="nav-btn${tab === id || (id === 'bills' && tab === 'inv') ? ' on' : ''}" data-action="go" data-tab="${id}">${ICONS[iconKey]}<span>${esc(lbl)}</span></button>`;
+  }).join('');
+  const pillCls = `save-pill ${(syncBusy || syncState === 'saving') ? 'saving' : syncState === 'error' ? 'err' : ''}`;
+  const pillHtml = adm
+    ? `<button type="button" id="savePill" class="${pillCls}" data-action="go" data-tab="help" title="${esc((syncErrMsg ? syncErrMsg + ' · ' : '') + 'Click to open Cloud Sync, Backup & Updates')}"><span class="sync-dot"></span><span>${esc(savePillLabel())}</span></button>`
+    : `<span id="savePill" class="${pillCls}" title="${esc(syncErrMsg || 'Live multi-PC sync active')}"><span class="sync-dot"></span><span>${esc(savePillLabel())}</span></span>`;
   hdr.innerHTML = `<div class="header-top">
     <div class="brand">
       <div class="logo-frame"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div>
@@ -1972,8 +1992,8 @@ function renderHeader() {
       <button type="button" class="rate-pill" data-action="go" data-tab="rep" title="Gold rate & making charge settings">
         <span class="rate-dot"></span><span>${rs(SET().rate)}/g</span><span class="mut">· HM ₹${SET().hm}</span>
       </button>
-      <button type="button" id="savePill" class="save-pill ${(syncBusy || syncState === 'saving') ? 'saving' : syncState === 'error' ? 'err' : ''}" data-action="go" data-tab="help" title="${esc((syncErrMsg ? syncErrMsg + ' · ' : '') + 'Click to open Cloud Sync, Backup & Updates')}"><span class="sync-dot"></span><span>${esc(savePillLabel())}</span></button>
-      <span class="user-chip" title="${esc((me.displayName || me.username) + ' · Sync: ' + me.email)}"><span>${esc(me.username)}</span><span class="role-tag ${me.role === 'owner' ? '' : me.role}">${esc(me.role)}</span></span>
+      ${pillHtml}
+      <span class="user-chip" title="${esc((me.displayName || me.username) + (adm ? ' · Sync: ' + me.email : ''))}"><span>${esc(me.username)}</span><span class="role-tag ${me.role === 'admin' ? '' : esc(me.role)}">${esc(me.role)}</span></span>
       <button type="button" class="icon-btn" data-action="toggle-theme" title="Toggle light/dark theme" aria-label="Toggle theme">${isDark ? ICONS.sun : ICONS.moon}</button>
       <button type="button" class="icon-btn" data-action="switch-user" title="Lock & switch User ID">${ICONS.cust}<span class="v-txt">Switch User</span></button>
     </div>
@@ -2391,7 +2411,7 @@ function vInv() {
 }
 
 function editBill(no) {
-  if (requireManager('Only Owner or Admin can edit bills.')) return;
+  if (requireManager('Only Admin, Owner, or Manager can edit bills.')) return;
   const b = D.bills.find(x => x.no === no); if (!b) return;
   const ci = D.customers.findIndex(x => x.code === b.code && x.name === b.name);
   const pi = b.hk && b.hk.kind !== 'c' ? D.pending.findIndex(a => a.name === b.hk.name) : -1;
@@ -2409,14 +2429,14 @@ function editBill(no) {
 }
 
 function confirmDelBill(no) {
-  if (requireManager('Only Owner or Admin can delete bills.')) return;
+  if (requireManager('Only Admin, Owner, or Manager can delete bills.')) return;
   const b = D.bills.find(x => x.no === no); if (!b) return;
   openModal({
     title: `Delete Bill #${no}?`,
     body: `This will remove bill #${no} for ${b.name} (${f3(b.pure)} g pure) and restore the holder's pending balance and tagged stock.`,
     confirmText: 'Delete Bill', danger: true,
     onConfirm: () => {
-      if (requireManager('Only Owner or Admin can delete bills.')) return;
+      if (requireManager('Only Admin, Owner, or Manager can delete bills.')) return;
       const target = D.bills.find(x => x.no === no); if (!target) return;
       save(`Before delete bill #${no}`).then(() => {
         unapplyBill(target);
@@ -2493,7 +2513,7 @@ function saveCust() {
 }
 
 function confirmDelCust() {
-  if (requireManager('Only Owner or Admin can delete customers.')) return;
+  if (requireManager('Only Admin, Owner, or Manager can delete customers.')) return;
   const c = edCust !== '' ? D.customers[+edCust] : null; if (!c) return;
   if (Math.abs(n(c.bal)) > 1e-6) return toast('This customer still has pending gold. Clear it first.', 'err');
   const idx = +edCust;
@@ -2513,7 +2533,7 @@ function confirmDelCust() {
 }
 
 function impCust() {
-  if (requireManager('Only Owner or Admin can bulk import customers.')) return;
+  if (requireManager('Only Admin, Owner, or Manager can bulk import customers.')) return;
   const lines = ($('#imp').value || '').split('\n').slice(0, MAX_IMPORT_ROWS);
   let added = 0, skipped = 0;
   for (const l of lines) {
@@ -2665,7 +2685,7 @@ function saveDealer() {
 }
 
 function confirmDelDealer() {
-  if (requireManager('Only Owner or Admin can delete dealers.')) return;
+  if (requireManager('Only Admin, Owner, or Manager can delete dealers.')) return;
   const dl = edDealer !== '' ? D.pending[+edDealer] : null;
   if (!dl) return;
   if (Math.abs(n(dl.bal)) > 1e-6) return toast('This dealer still has a pending balance. Clear it first.', 'err');
@@ -2675,7 +2695,7 @@ function confirmDelDealer() {
     body: `Remove ${dl.name} from saved dealers? Past bills and receipts remain intact.`,
     confirmText: 'Delete', danger: true,
     onConfirm: () => {
-      if (requireManager('Only Owner or Admin can delete dealers.')) return;
+      if (requireManager('Only Admin, Owner, or Manager can delete dealers.')) return;
       const target = D.pending[idx]; if (!target) return closeModal();
       D.pending.splice(idx, 1); edDealer = '';
       audit(`Deleted dealer ${target.name}`, 'pending');
@@ -3138,7 +3158,7 @@ function stockNew() {
   toast('Item added to today\'s stock.', 'ok'); render();
 }
 function confirmDelStock() {
-  if (requireManager('Only Owner or Admin can delete stock items.')) return;
+  if (requireManager('Only Admin, Owner, or Manager can delete stock items.')) return;
   const idx = +$('#dsi').value, s = D.stock[idx]; if (!s) return toast('Choose an item.', 'err');
   openModal({
     title: `Remove ${s.desc}?`,
@@ -3155,7 +3175,7 @@ function confirmDelStock() {
   });
 }
 function confirmCloseDay() {
-  if (requireManager('Only Owner or Admin can close the stock day.')) return;
+  if (requireManager('Only Admin, Owner, or Manager can close the stock day.')) return;
   const t = D.stock.reduce((a, s) => a + bw(s) * n(s.j), 0);
   openModal({
     title: `Close Stock Day ${D.asOf}?`,
@@ -3941,7 +3961,7 @@ function saveTag() {
   toast(`Tag ${s.code} updated.`, 'ok'); render();
 }
 function confirmDelTag(code) {
-  if (requireManager('Only Owner or Admin can delete tags.')) return;
+  if (requireManager('Only Admin, Owner, or Manager can delete tags.')) return;
   const s = D.stock.find(x => x.code === code && x.tg); if (!s) return toast('Tag not found.', 'err');
   if (D.bills.some(b => (b.items || []).some(it => it.tag === code))) return toast('This tag is used in a bill. Delete that bill first.', 'err');
   openModal({
@@ -4079,14 +4099,14 @@ function vRep() {
       </div>
       <div class="flex mt4">
         ${own ? `<button type="button" class="btn" data-action="save-sett">Save Settings</button>` : ''}
-        <button type="button" class="btn btn-sec" data-action="go" data-tab="help">${ICONS.help} Cloud Sync, Auth &amp; Backup →</button>
+        ${isAdmin() ? `<button type="button" class="btn btn-sec" data-action="go" data-tab="help">${ICONS.help} Cloud Sync, Auth &amp; Backup →</button>` : ''}
       </div>
     </div>
   </div>`;
 }
 
 function saveSett() {
-  if (requireManager('Only Owner or Admin can edit business settings.')) return;
+  if (requireManager('Only Admin, Owner, or Manager can edit business settings.')) return;
   const name = clean($('#sn').value, 80), addr = clean($('#sa').value, 160), phone = clean($('#sph').value, 15);
   const rate = n($('#sr').value), hm = n($('#sh').value);
   if (!name) return toast('Business name cannot be empty.', 'err');
@@ -4117,26 +4137,51 @@ function selfTest() {
 }
 
 function vHelp() {
-  const T = selfTest(), own = isOwner(), mgr = canManageTeam(), emailMgr = canManageEmails(), resetMgr = canResetData(), fullUserMgr = isOwner() && isGoogleOwner();
-  const passCount = T.filter(x => x[1]).length;
-  const score = Math.round((passCount / T.length) * 100);
-  const backupAgeDays = D.lastBackupAt ? Math.floor((Date.now() - Date.parse(D.lastBackupAt)) / 86400e3) : null;
-  const backupFull = D.lastBackupAt ? formatSyncFull(new Date(D.lastBackupAt)) : '';
-  const syncBadge = syncBadgeInfo();
-  const googleRoleLabel = isGoogleOwner() ? 'Owner' : 'Authorized Member';
-  const invited = activeShopMeta ? (activeShopMeta.invitedEmails || []) : [];
-  const emailRows = `<div class="email-row"><div><b class="small">${esc(activeShopMeta ? activeShopMeta.ownerEmail : me.email)}</b> <span class="badge badge-pos">Owner</span></div></div>` +
-    invited.map(em => `<div class="email-row"><div><span class="small mono">${esc(em)}</span> <span class="badge badge-gold">Authorized Member</span></div>${emailMgr ? `<button type="button" class="btn btn-danger btn-sm" data-action="rm-email" data-email="${esc(em)}">Remove</button>` : ''}</div>`).join('');
+  const adm = isAdmin();
+  const own = isOwner();
+  const manager = isManager();
+  const mgr = canManageTeam();
+  const emailMgr = canManageEmails();
+  const resetMgr = canResetData();
+  const fullUserMgr = adm && isGoogleOwner();
+  const hasActiveAdmin = shopUsers.some(u => u.role === 'admin' && u.active);
+  const canChangeOwnPw = isStaff() || isGoogleOwner();
 
-  const userRows = shopUsers.map(u => {
+  const myPwCard = `<div class="card">
+    <div class="card-hd"><h2 class="card-title">${ICONS.lock}My Password</h2><span class="badge ${roleBadgeClass(me.role)}">${esc(roleLabel(me.role))}</span></div>
+    ${canChangeOwnPw ? `<form data-submit="change-my-pw">
+      <label class="fl" for="myCurPw">Current Password</label>
+      <div class="pw-wrap"><input id="myCurPw" type="password" autocomplete="current-password" placeholder="Current password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="myCurPw" aria-label="Show password">${ICONS.eye}</button></div>
+      <label class="fl" for="myNewPw">New Password (min 6 chars)</label>
+      <div class="pw-wrap"><input id="myNewPw" type="password" autocomplete="new-password" minlength="6" placeholder="New password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="myNewPw" aria-label="Show password">${ICONS.eye}</button></div>
+      <label class="fl" for="myNewPw2">Confirm New Password</label>
+      <div class="pw-wrap"><input id="myNewPw2" type="password" autocomplete="new-password" minlength="6" placeholder="Confirm new password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="myNewPw2" aria-label="Show password">${ICONS.eye}</button></div>
+      <button id="myPwBtn" type="submit" class="btn btn-sm">${ICONS.check} Update My Password</button>
+    </form>` : `<div class="mut small">Admin, Owner, and Manager passwords can only be changed from the main Google PC.</div>`}
+  </div>`;
+
+  // Staff: ONLY show Change Password card (hide Sync, Security, Users, Backup, Update, Audit Log)
+  if (isStaff()) {
+    return `<div class="page-head">
+      <div>
+        <h1 class="page-title">My Password</h1>
+        <p class="page-sub">Signed in as <b class="mono">${esc(me.username)}</b> (Staff)</p>
+      </div>
+    </div>
+    <div style="max-width:480px">${myPwCard}</div>`;
+  }
+
+  const visibleUsers = adm ? shopUsers : shopUsers.filter(u => u.role === 'staff');
+  const activeAdmins = shopUsers.filter(x => x.role === 'admin' && x.active).length;
+  const userRows = visibleUsers.map(u => {
     const isSelf = u.username === me.username;
     const canEdit = canEditUserDoc(u);
-    const activeOwners = shopUsers.filter(x => x.role === 'owner' && x.active).length;
-    const lastOwner = u.role === 'owner' && u.active && activeOwners <= 1;
-    const roleControl = fullUserMgr && !isSelf && !lastOwner
+    const lastAdmin = u.role === 'admin' && u.active && activeAdmins <= 1;
+    const roleControl = fullUserMgr && !isSelf && !lastAdmin
       ? `<select aria-label="Role for ${esc(u.username)}" data-change="change-user-role" data-user="${esc(u.username)}">
-          <option value="owner"${u.role === 'owner' ? ' selected' : ''}>Owner</option>
           <option value="admin"${u.role === 'admin' ? ' selected' : ''}>Admin</option>
+          <option value="owner"${u.role === 'owner' ? ' selected' : ''}>Owner</option>
+          <option value="manager"${u.role === 'manager' ? ' selected' : ''}>Manager</option>
           <option value="staff"${u.role === 'staff' ? ' selected' : ''}>Staff</option>
         </select>`
       : `<span class="badge ${roleBadgeClass(u.role)}">${esc(roleLabel(u.role))}</span>`;
@@ -4153,15 +4198,89 @@ function vHelp() {
       <div class="user-acct-actions">
         ${roleControl}
         ${canEdit ? `<button type="button" class="btn btn-sec btn-sm" data-action="reset-user-pw" data-user="${esc(u.username)}">Reset PW</button>` : ''}
-        ${canEdit && !isSelf && !lastOwner ? `<button type="button" class="btn btn-sec btn-sm" data-action="toggle-user-active" data-user="${esc(u.username)}">${u.active ? 'Disable' : 'Enable'}</button>` : ''}
-        ${canEdit && !isSelf && !lastOwner ? `<button type="button" class="btn btn-danger btn-sm" data-action="del-user" data-user="${esc(u.username)}">${ICONS.trash}</button>` : ''}
+        ${canEdit && !isSelf && !lastAdmin ? `<button type="button" class="btn btn-sec btn-sm" data-action="toggle-user-active" data-user="${esc(u.username)}">${u.active ? 'Disable' : 'Enable'}</button>` : ''}
+        ${canEdit && !isSelf && !lastAdmin ? `<button type="button" class="btn btn-danger btn-sm" data-action="del-user" data-user="${esc(u.username)}">${ICONS.trash}</button>` : ''}
       </div>
     </div>`;
   }).join('');
 
-  const canChangeOwnPw = isStaff() || isGoogleOwner();
+  const usersCard = `<div class="card">
+    <div class="card-hd"><h2 class="card-title">${ICONS.cust}${adm ? 'User IDs &amp; Roles (Admin / Owner / Manager / Staff)' : 'Staff User IDs (Add &amp; Manage)'}</h2><span class="badge badge-gold">${visibleUsers.length} account(s)</span></div>
+    <div class="mut small mb8">${adm ? 'Create login IDs with salted PBKDF2-SHA256 password hashes (no plaintext passwords stored). Changes sync live across all authorized PCs.' : 'Create and manage Staff User IDs for counter access.'}</div>
+    <div class="email-list">${userRows || `<div class="mut small">${adm ? 'No user accounts found.' : 'No staff user accounts yet. Add one below.'}</div>`}</div>
+    <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+    <h3 class="small bold mb8" style="text-transform:uppercase;letter-spacing:.04em;color:var(--mut)">${adm ? 'Create New User ID' : 'Add New Staff User'}</h3>
+    <form data-submit="add-user">
+      <div class="row">
+        <div><label class="fl" for="newUid">User ID (3–32 chars)</label><input id="newUid" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" placeholder="${adm ? 'e.g. owner1, mgr1, ravi' : 'e.g. ravi or staff1'}" required></div>
+        <div><label class="fl" for="newUname">Display Name</label><input id="newUname" maxlength="80" placeholder="e.g. Ravi (Counter Staff)" required></div>
+        <div><label class="fl" for="newUrole">Role</label>
+          <select id="newUrole">
+            <option value="staff">Staff (Billing &amp; Counter)</option>
+            ${fullUserMgr ? '<option value="manager">Manager (Operations &amp; Add Users)</option><option value="owner">Owner (Operations, Add Users &amp; Activity)</option><option value="admin">Admin (Full Control)</option>' : ''}
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <div><label class="fl" for="newUpw">Password (min 6 chars)</label><div class="pw-wrap"><input id="newUpw" type="password" autocomplete="new-password" minlength="6" placeholder="Initial password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="newUpw" aria-label="Show password">${ICONS.eye}</button></div></div>
+        <div><label class="fl" for="newUpw2">Confirm Password</label><div class="pw-wrap"><input id="newUpw2" type="password" autocomplete="new-password" minlength="6" placeholder="Confirm password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="newUpw2" aria-label="Show password">${ICONS.eye}</button></div></div>
+      </div>
+      <label class="check-row"><input id="newUmust" type="checkbox"> Require user to change password on first login</label>
+      <button id="addUserBtn" type="submit" class="btn btn-sm">${ICONS.plus} ${adm ? 'Create User ID' : 'Add Staff User'}</button>
+    </form>
+    ${adm && !fullUserMgr ? `<div class="mut small mt8"><b>Note:</b> This PC is connected with a shared Email ID, so only Staff IDs can be created/edited here. Use the primary Google PC to manage Admin, Owner, or Manager IDs.</div>` : ''}
+  </div>`;
+
   const actList = (D.audit || []).filter(a => auditCat === 'all' || (a[3] || 'admin') === auditCat).slice(0, 60);
   const actRows = actList.map(a => `<tr><td class="mono small mut">${esc(a[0])}</td><td class="bold small">${esc(a[1])}</td><td><span class="badge badge-mut">${esc(a[3] || 'admin')}</span></td><td>${esc(a[2])}</td></tr>`).join('');
+  const auditCard = `<div class="card wrap">
+    <div class="card-hd"><h2 class="card-title">Activity &amp; Audit Log</h2><button type="button" class="btn btn-sec btn-sm" data-action="export-audit">${ICONS.dl} Export CSV</button></div>
+    <div class="chips mb8">${[['all', 'All'], ['auth', 'Auth'], ['security', 'Security'], ['bill', 'Bills'], ['receipt', 'Receipts'], ['stock', 'Stock'], ['tag', 'Tags'], ['customer', 'Customers']].map(([c, l]) => `<button type="button" class="chip${auditCat === c ? ' on' : ''}" data-action="audit-cat" data-cat="${c}">${l}</button>`).join('')}</div>
+    <table><thead><tr><th>Time (UTC)</th><th>PC Email</th><th>Category</th><th>Event (User ID &amp; Action)</th></tr></thead><tbody>${actRows || '<tr><td colspan="4" class="mut">No activity yet.</td></tr>'}</tbody></table>
+  </div>`;
+
+  // Manager: ONLY Add/Manage Staff Users (Sync & Security completely locked)
+  if (manager) {
+    return `<div class="page-head">
+      <div>
+        <h1 class="page-title">Users</h1>
+        <p class="page-sub">Signed in as <b class="mono">${esc(me.username)}</b> (Manager) · Add or manage Staff login IDs</p>
+      </div>
+    </div>
+    ${usersCard}`;
+  }
+
+  // Owner: Add/Manage Staff Users + Activity & Audit Log ONLY (Sync & Security completely locked)
+  if (own) {
+    const upgradeCard = isGoogleOwner() && !hasActiveAdmin
+      ? `<div class="card card-gold">
+          <div class="card-hd"><h2 class="card-title">${ICONS.help}Role Upgrade Available</h2><span class="badge badge-gold">One-time Setup</span></div>
+          <div class="mut small mb8">Full control (including <b>Sync &amp; Security</b>, Cloud Sync, Backup &amp; Updates) now belongs to the <b>Admin</b> role. No active Admin account exists yet — click below to upgrade your current account (<b class="mono">${esc(me.username)}</b>) to <b>Admin</b>.</div>
+          <button type="button" class="btn btn-gold btn-sm" data-action="promote-admin">${ICONS.check} Upgrade to Admin (Full Control)</button>
+        </div>`
+      : '';
+    return `<div class="page-head">
+      <div>
+        <h1 class="page-title">Users &amp; Activity</h1>
+        <p class="page-sub">Signed in as <b class="mono">${esc(me.username)}</b> (Owner) · Add Staff users &amp; view Activity Log</p>
+      </div>
+    </div>
+    ${upgradeCard}
+    ${usersCard}
+    ${auditCard}`;
+  }
+
+  // Admin: FULL Sync & Security Control Panel
+  const T = selfTest();
+  const passCount = T.filter(x => x[1]).length;
+  const score = Math.round((passCount / T.length) * 100);
+  const backupAgeDays = D.lastBackupAt ? Math.floor((Date.now() - Date.parse(D.lastBackupAt)) / 86400e3) : null;
+  const backupFull = D.lastBackupAt ? formatSyncFull(new Date(D.lastBackupAt)) : '';
+  const syncBadge = syncBadgeInfo();
+  const googleRoleLabel = isGoogleOwner() ? 'Primary PC' : 'Authorized Member';
+  const invited = activeShopMeta ? (activeShopMeta.invitedEmails || []) : [];
+  const emailRows = `<div class="email-row"><div><b class="small">${esc(activeShopMeta ? activeShopMeta.ownerEmail : me.email)}</b> <span class="badge badge-pos">Primary Email</span></div></div>` +
+    invited.map(em => `<div class="email-row"><div><span class="small mono">${esc(em)}</span> <span class="badge badge-gold">Authorized Member</span></div>${emailMgr ? `<button type="button" class="btn btn-danger btn-sm" data-action="rm-email" data-email="${esc(em)}">Remove</button>` : ''}</div>`).join('');
 
   const updBadge = updateState.status === 'available'
     ? `<span class="badge badge-gold">Update Ready: v${esc(updateState.remoteVersion)}</span>`
@@ -4174,7 +4293,7 @@ function vHelp() {
   return `<div class="page-head">
     <div>
       <h1 class="page-title">Cloud Sync, Authorization &amp; Backup</h1>
-      <p class="page-sub">Logged in as <b class="mono">${esc(me.username)}</b> (${esc(roleLabel(me.role))}) · Cloud Email: <b>${esc(me.email)}</b> (${esc(googleRoleLabel)})</p>
+      <p class="page-sub">Logged in as <b class="mono">${esc(me.username)}</b> (Admin · Full Control) · Cloud Email: <b>${esc(me.email)}</b> (${esc(googleRoleLabel)})</p>
     </div>
     <div class="flex">
       ${userShops.length > 1 ? `<button type="button" class="btn btn-sec btn-sm" data-action="switch-shop">Switch Shop</button>` : ''}
@@ -4195,7 +4314,7 @@ function vHelp() {
       <div class="sync-box">
         <div class="sync-box-lbl">Google Account</div>
         <div class="sync-box-val">${esc(me.email || '')} (${esc(googleRoleLabel)})</div>
-        <div class="sync-box-sub">User ID: <b class="mono">${esc(me.username)}</b> · ${esc(roleLabel(me.role))}</div>
+        <div class="sync-box-sub">User ID: <b class="mono">${esc(me.username)}</b> · Admin</div>
       </div>
       <div class="sync-box">
         <div class="sync-box-lbl">Last Synced</div>
@@ -4218,7 +4337,7 @@ function vHelp() {
     <div class="card">
       <div class="card-hd"><h2 class="card-title">${ICONS.dl}Backup, Restore &amp; Reset</h2>${backupAgeDays !== null ? `<span class="badge ${backupAgeDays > 7 ? 'badge-warn' : 'badge-pos'}">Last: ${backupAgeDays === 0 ? 'Today' : backupAgeDays + 'd ago'}</span>` : '<span class="badge badge-mut">Optional local copy</span>'}</div>
       ${backupFull ? `<div class="mut small mb8">Last backup downloaded: <b>${esc(backupFull)}</b></div>` : ''}
-      ${mgr ? `<div class="mut small mb8">Your ledger is continuously saved in the cloud. Download a JSON copy anytime for extra safety. Only the Owner on the Owner Google PC can import backups or reset data.</div>
+      <div class="mut small mb8">Your ledger is continuously saved in the cloud. Download a JSON copy anytime for extra safety. Importing backups or resetting data requires the primary Google PC.</div>
       <div class="flex mb12">
         <button type="button" class="btn btn-sm" data-action="export-plain">${ICONS.dl} Download JSON Backup</button>
         ${resetMgr ? `<button type="button" class="btn btn-danger btn-sm" data-action="reset-fresh">${ICONS.trash} Clear All Data (Fresh Start)</button>` : ''}
@@ -4227,7 +4346,7 @@ function vHelp() {
       <input type="file" id="bkFile" accept=".json,.txt" data-change="restore-file">
       <label class="fl" for="rs">Or Paste Backup JSON</label>
       <textarea id="rs" rows="2" placeholder="Paste JSON backup here"></textarea>
-      <button type="button" class="btn btn-sec btn-sm" data-action="restore-text">${ICONS.ul} Validate &amp; Import</button>` : ''}` : `<div class="mut small">Data is automatically backed up in the cloud. JSON backup download and restore are available to Owner and Admin accounts.</div>`}
+      <button type="button" class="btn btn-sec btn-sm" data-action="restore-text">${ICONS.ul} Validate &amp; Import</button>` : ''}
     </div>
 
     <div class="card">
@@ -4249,52 +4368,15 @@ function vHelp() {
   <div class="sec-ring">
     <div class="sec-score">${score}%<span>HEALTH</span></div>
     <div class="grow">
-      <div class="bold">Two-Layer Authorization Active</div>
-      <div class="mut small">Authorized <b>Email IDs</b> share cloud data live between PCs. Individual <b>Owner / Admin / Staff User IDs &amp; Passwords</b> control who opens the app and what actions they can perform.</div>
+      <div class="bold">Admin Full Control · Two-Layer Authorization</div>
+      <div class="mut small">Authorized <b>Email IDs</b> share cloud data live between PCs. <b>Admin</b> has full access; <b>Owner</b> sees operations, Users &amp; Activity Log; <b>Manager</b> sees operations &amp; Users; <b>Staff</b> sees counter &amp; My Password only.</div>
     </div>
   </div>
 
-  ${mgr ? `<div class="card">
-    <div class="card-hd"><h2 class="card-title">${ICONS.cust}User IDs &amp; Roles (Owner / Admin / Staff)</h2><span class="badge badge-gold">${shopUsers.length} account(s)</span></div>
-    <div class="mut small mb8">Create login IDs with salted PBKDF2-SHA256 password hashes (no plaintext passwords stored). Changes sync live to all authorized PCs.</div>
-    <div class="email-list">${userRows || '<div class="mut small">No user accounts found.</div>'}</div>
-    <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
-    <h3 class="small bold mb8" style="text-transform:uppercase;letter-spacing:.04em;color:var(--mut)">Create New User ID</h3>
-    <form data-submit="add-user">
-      <div class="row">
-        <div><label class="fl" for="newUid">User ID (3–32 chars)</label><input id="newUid" autocapitalize="none" spellcheck="false" minlength="3" maxlength="32" placeholder="e.g. admin1 or ravi" required></div>
-        <div><label class="fl" for="newUname">Display Name</label><input id="newUname" maxlength="80" placeholder="e.g. Ravi (Counter Staff)" required></div>
-        <div><label class="fl" for="newUrole">Role</label>
-          <select id="newUrole">
-            <option value="staff">Staff (Billing &amp; Counter)</option>
-            ${fullUserMgr ? '<option value="admin">Admin (Manage, Edit &amp; Profit)</option><option value="owner">Owner (Full Control)</option>' : ''}
-          </select>
-        </div>
-      </div>
-      <div class="row">
-        <div><label class="fl" for="newUpw">Password (min 6 chars)</label><div class="pw-wrap"><input id="newUpw" type="password" autocomplete="new-password" minlength="6" placeholder="Initial password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="newUpw" aria-label="Show password">${ICONS.eye}</button></div></div>
-        <div><label class="fl" for="newUpw2">Confirm Password</label><div class="pw-wrap"><input id="newUpw2" type="password" autocomplete="new-password" minlength="6" placeholder="Confirm password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="newUpw2" aria-label="Show password">${ICONS.eye}</button></div></div>
-      </div>
-      <label class="check-row"><input id="newUmust" type="checkbox"> Require user to change password on first login</label>
-      <button id="addUserBtn" type="submit" class="btn btn-sm">${ICONS.plus} Create User ID</button>
-    </form>
-    ${!fullUserMgr ? `<div class="mut small mt8"><b>Note:</b> ${!isGoogleOwner() ? 'This PC is connected with a shared Email ID, so only Staff IDs can be created/edited here. Use the Owner\'s Google PC to manage Owner/Admin IDs.' : 'Admin accounts can create and manage Staff IDs. Only the Owner can manage Owner/Admin IDs.'}</div>` : ''}
-  </div>` : ''}
+  ${mgr ? usersCard : ''}
 
   <div class="grid-2">
-    <div class="card">
-      <div class="card-hd"><h2 class="card-title">${ICONS.lock}My Password</h2><span class="badge ${roleBadgeClass(me.role)}">${esc(roleLabel(me.role))}</span></div>
-      ${canChangeOwnPw ? `<form data-submit="change-my-pw">
-        <label class="fl" for="myCurPw">Current Password</label>
-        <div class="pw-wrap"><input id="myCurPw" type="password" autocomplete="current-password" placeholder="Current password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="myCurPw" aria-label="Show password">${ICONS.eye}</button></div>
-        <label class="fl" for="myNewPw">New Password (min 6 chars)</label>
-        <div class="pw-wrap"><input id="myNewPw" type="password" autocomplete="new-password" minlength="6" placeholder="New password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="myNewPw" aria-label="Show password">${ICONS.eye}</button></div>
-        <label class="fl" for="myNewPw2">Confirm New Password</label>
-        <div class="pw-wrap"><input id="myNewPw2" type="password" autocomplete="new-password" minlength="6" placeholder="Confirm new password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="myNewPw2" aria-label="Show password">${ICONS.eye}</button></div>
-        <button id="myPwBtn" type="submit" class="btn btn-sm">${ICONS.check} Update My Password</button>
-      </form>` : `<div class="mut small">Owner and Admin passwords can only be changed from the Owner's Google Email PC (<b>${esc(activeShopMeta ? activeShopMeta.ownerEmail : '')}</b>).</div>`}
-    </div>
-
+    ${myPwCard}
     <div class="card">
       <div class="card-hd"><h2 class="card-title">${ICONS.cust}Authorized Email IDs (Data Sharing)</h2><span class="badge badge-gold">${invited.length + 1} PC email(s)</span></div>
       <div class="mut small mb8">Email IDs are <b>only for authorizing PCs to share this cloud ledger</b> live. Opening the shop uses the User ID &amp; Password above.</div>
@@ -4302,20 +4384,34 @@ function vHelp() {
       ${emailMgr ? `<div class="row-tight mt8">
         <input id="invEmail" type="email" placeholder="second-pc@gmail.com" style="margin:0">
         <button type="button" class="btn btn-sm" data-action="add-email">${ICONS.plus} Authorize Email</button>
-      </div>` : `<div class="mut small mt8">Only the shop Owner (${esc(activeShopMeta ? activeShopMeta.ownerEmail : '')}) signed in on their Google PC can authorize or remove sharing emails.</div>`}
+      </div>` : `<div class="mut small mt8">Only Admin on the primary Google PC (${esc(activeShopMeta ? activeShopMeta.ownerEmail : '')}) can authorize or remove sharing emails.</div>`}
     </div>
   </div>
 
-  ${mgr ? `<div class="card wrap"><div class="card-hd"><h2 class="card-title">${ICONS.check}Self-Test &amp; Integrity Checks</h2></div><table><tbody>${T.map(([a, p]) => `<tr><td>${esc(a)}</td><td class="num"><span class="badge ${p ? 'badge-pos' : 'badge-neg'}">${p ? 'PASS' : 'FAIL'}</span></td></tr>`).join('')}</tbody></table></div>
-  <div class="card wrap">
-    <div class="card-hd"><h2 class="card-title">Activity &amp; Audit Log</h2><button type="button" class="btn btn-sec btn-sm" data-action="export-audit">${ICONS.dl} Export CSV</button></div>
-    <div class="chips mb8">${[['all', 'All'], ['auth', 'Auth'], ['security', 'Security'], ['bill', 'Bills'], ['receipt', 'Receipts'], ['stock', 'Stock'], ['tag', 'Tags'], ['customer', 'Customers']].map(([c, l]) => `<button type="button" class="chip${auditCat === c ? ' on' : ''}" data-action="audit-cat" data-cat="${c}">${l}</button>`).join('')}</div>
-    <table><thead><tr><th>Time (UTC)</th><th>PC Email</th><th>Category</th><th>Event (User ID &amp; Action)</th></tr></thead><tbody>${actRows || '<tr><td colspan="4" class="mut">No activity yet.</td></tr>'}</tbody></table>
-  </div>` : ''}`;
+  <div class="card wrap"><div class="card-hd"><h2 class="card-title">${ICONS.check}Self-Test &amp; Integrity Checks</h2></div><table><tbody>${T.map(([a, p]) => `<tr><td>${esc(a)}</td><td class="num"><span class="badge ${p ? 'badge-pos' : 'badge-neg'}">${p ? 'PASS' : 'FAIL'}</span></td></tr>`).join('')}</tbody></table></div>
+  ${auditCard}`;
+}
+
+async function handlePromoteLegacyOwner() {
+  if (!isOwner() || !isGoogleOwner()) return toast('Not authorized.', 'err');
+  if (shopUsers.some(u => u.role === 'admin' && u.active)) {
+    return toast('An active Admin account already exists.', 'info');
+  }
+  try {
+    await window.SMBSCloud.updateShopUser(activeShopId, me.username, { role: 'admin' });
+    shopSession.role = 'admin';
+    me.role = 'admin';
+    saveUserSession(shopSession);
+    audit(`Upgraded legacy owner account "${me.username}" to Admin (Full Control)`, 'security');
+    toast(`Upgraded "${me.username}" to Admin (Full Control)!`, 'ok');
+    render();
+  } catch (err) {
+    toast('Could not upgrade account: ' + ((err && err.error) || 'error'), 'err');
+  }
 }
 
 async function handleAddUser() {
-  if (requireManager('Only Owner or Admin can create User IDs.')) return;
+  if (requireManager('Only Admin, Owner, or Manager can add User IDs.')) return;
   const uname = ($('#newUid') ? $('#newUid').value : '').trim().toLowerCase();
   const dname = ($('#newUname') ? $('#newUname').value : '').trim();
   let role = ($('#newUrole') ? $('#newUrole').value : 'staff');
@@ -4325,8 +4421,8 @@ async function handleAddUser() {
   if (!validUsername(uname)) return toast('User ID must be 3–32 chars (letters, numbers, dot, _ or -).', 'err');
   if (!dname) return toast('Enter a display name.', 'err');
   if (shopUsers.some(u => u.username === uname)) return toast(`User ID "${uname}" already exists.`, 'err');
-  if (!(isOwner() && isGoogleOwner())) role = 'staff';
-  if (!['owner', 'admin', 'staff'].includes(role)) role = 'staff';
+  if (!(isAdmin() && isGoogleOwner())) role = 'staff';
+  if (!['admin', 'owner', 'manager', 'staff'].includes(role)) role = 'staff';
   if (pw.length < 6) return toast('Password must be at least 6 characters.', 'err');
   if (pw !== pw2) return toast('Passwords do not match.', 'err');
   const btn = $('#addUserBtn');
@@ -4351,16 +4447,16 @@ async function handleAddUser() {
 }
 
 async function handleChangeUserRole(username, newRole) {
-  if (!(isOwner() && isGoogleOwner())) {
-    toast('Only the Owner (on Owner Google PC) can change roles.', 'err');
+  if (!(isAdmin() && isGoogleOwner())) {
+    toast('Only Admin (on the primary Google PC) can change roles.', 'err');
     return render();
   }
   const u = shopUsers.find(x => x.username === username);
-  if (!u || !['owner', 'admin', 'staff'].includes(newRole) || u.role === newRole) return render();
+  if (!u || !['admin', 'owner', 'manager', 'staff'].includes(newRole) || u.role === newRole) return render();
   if (u.username === me.username) { toast('You cannot change your own role while signed in.', 'err'); return render(); }
-  const activeOwners = shopUsers.filter(x => x.role === 'owner' && x.active).length;
-  if (u.role === 'owner' && u.active && newRole !== 'owner' && activeOwners <= 1) {
-    toast('At least one active Owner ID is required.', 'err');
+  const activeAdmins = shopUsers.filter(x => x.role === 'admin' && x.active).length;
+  if (u.role === 'admin' && u.active && newRole !== 'admin' && activeAdmins <= 1) {
+    toast('At least one active Admin ID is required.', 'err');
     return render();
   }
   try {
@@ -4403,8 +4499,8 @@ async function handleToggleUserActive(username) {
   const u = shopUsers.find(x => x.username === username);
   if (!u || !canEditUserDoc(u)) return toast('You do not have permission to modify this account.', 'err');
   if (u.username === me.username) return toast('You cannot disable your own active session.', 'err');
-  const activeOwners = shopUsers.filter(x => x.role === 'owner' && x.active).length;
-  if (u.role === 'owner' && u.active && activeOwners <= 1) return toast('At least one active Owner ID is required.', 'err');
+  const activeAdmins = shopUsers.filter(x => x.role === 'admin' && x.active).length;
+  if (u.role === 'admin' && u.active && activeAdmins <= 1) return toast('At least one active Admin ID is required.', 'err');
   const nextActive = !u.active;
   try {
     await window.SMBSCloud.updateShopUser(activeShopId, username, { active: nextActive });
@@ -4419,8 +4515,8 @@ function handleDeleteUser(username) {
   const u = shopUsers.find(x => x.username === username);
   if (!u || !canEditUserDoc(u)) return toast('You do not have permission to delete this account.', 'err');
   if (u.username === me.username) return toast('You cannot delete your own active session.', 'err');
-  const activeOwners = shopUsers.filter(x => x.role === 'owner' && x.active).length;
-  if (u.role === 'owner' && u.active && activeOwners <= 1) return toast('At least one active Owner ID is required.', 'err');
+  const activeAdmins = shopUsers.filter(x => x.role === 'admin' && x.active).length;
+  if (u.role === 'admin' && u.active && activeAdmins <= 1) return toast('At least one active Admin ID is required.', 'err');
   openModal({
     title: `Delete User ID "${username}"?`,
     body: `Permanently delete ${u.displayName || username} (${roleLabel(u.role)})? Past bills and audit records remain intact.`,
@@ -4443,7 +4539,7 @@ async function handleChangeMyPassword() {
   const u = shopUsers.find(x => x.username === me.username);
   if (!u) return toast('User account not found.', 'err');
   if (!isStaff() && !isGoogleOwner()) {
-    return toast('Owner/Admin passwords can only be changed on the Owner\'s Google PC.', 'err');
+    return toast('Admin, Owner, and Manager passwords can only be changed on the primary Google PC.', 'err');
   }
   const curPw = $('#myCurPw') ? $('#myCurPw').value : '';
   const newPw = $('#myNewPw') ? $('#myNewPw').value : '';
@@ -4470,7 +4566,7 @@ async function handleChangeMyPassword() {
 }
 
 async function addInvitedEmail() {
-  if (!canManageEmails()) return toast('Only the Owner on their Google PC can authorize sharing emails.', 'err');
+  if (!canManageEmails()) return toast('Only Admin on the primary Google PC can authorize sharing emails.', 'err');
   const raw = ($('#invEmail') ? $('#invEmail').value : '').trim().toLowerCase();
   if (!safeEmail(raw)) return toast('Enter a valid Google email address.', 'err');
   if (raw === activeShopMeta.ownerEmail) return toast('That email is already the owner email.', 'info');
@@ -4489,7 +4585,7 @@ async function addInvitedEmail() {
 }
 
 async function removeInvitedEmail(email) {
-  if (!canManageEmails()) return toast('Only the Owner on their Google PC can remove sharing emails.', 'err');
+  if (!canManageEmails()) return toast('Only Admin on the primary Google PC can remove sharing emails.', 'err');
   const cur = activeShopMeta.invitedEmails || [];
   const next = cur.filter(e => e !== email);
   openModal({
@@ -4511,7 +4607,7 @@ async function removeInvitedEmail(email) {
 }
 
 function confirmResetFresh() {
-  if (!canResetData()) return toast('Only the Owner on their Google PC can clear all data.', 'err');
+  if (!canResetData()) return toast('Only Admin on the primary Google PC can clear all data.', 'err');
   openModal({
     title: 'Clear All Ledger Data?',
     body: 'This permanently deletes all customers, stock, barcode tags, bills, receipts, pending balances, and history in this shared shop ledger so you can start completely fresh. Authorized email IDs, User IDs, and shop name stay intact. Type RESET to confirm.',
@@ -4537,7 +4633,7 @@ function confirmResetFresh() {
 }
 
 function exportPlainBackup() {
-  if (requireManager('Only Owner or Admin can export full JSON backups.')) return;
+  if (requireAdmin('Only Admin can export full JSON backups.')) return;
   const clone = JSON.parse(JSON.stringify(D));
   D.lastBackupAt = new Date().toISOString();
   audit('Exported JSON backup', 'security');
@@ -4547,7 +4643,7 @@ function exportPlainBackup() {
 }
 
 function handleBackupText(raw) {
-  if (!canResetData()) return toast('Only the Owner on their Google PC can import JSON backups.', 'err');
+  if (!canResetData()) return toast('Only Admin on the primary Google PC can import JSON backups.', 'err');
   if (!raw || raw.length > MAX_BACKUP_BYTES) return toast('Backup file is empty or exceeds 5 MB limit.', 'err');
   let obj;
   try { obj = JSON.parse(raw); } catch { return toast('Invalid JSON backup file.', 'err'); }
@@ -4959,7 +5055,7 @@ document.addEventListener('click', ev => {
     case 'cancel-tag': editTag = ''; render(); break;
     case 'del-tag': confirmDelTag(btn.dataset.code); break;
     case 'set-lbl': {
-      if (requireManager('Only Owner or Admin can change label size.')) break;
+      if (requireManager('Only Admin, Owner, or Manager can change label size.')) break;
       const w = n($('#lbw').value), h = n($('#lbh').value);
       if (!(w >= 20 && w <= 104 && h >= 8 && h <= 60)) return toast('Width must be 20–104 mm and height 8–60 mm.', 'err');
       D.set.lwm = w; D.set.lhm = h; audit(`Saved label size ${w}x${h} mm`, 'tag');
@@ -4971,6 +5067,7 @@ document.addEventListener('click', ev => {
     case 'print-sel-tags': printSelectedTags(); break;
     case 'clear-tag-sel': selTags.clear(); render(); break;
     case 'save-sett': saveSett(); break;
+    case 'promote-admin': handlePromoteLegacyOwner(); break;
     case 'add-email': addInvitedEmail(); break;
     case 'rm-email': removeInvitedEmail(btn.dataset.email); break;
     case 'reset-user-pw': handleResetUserPw(btn.dataset.user); break;
@@ -5014,7 +5111,7 @@ document.addEventListener('click', ev => {
       break;
     }
     case 'export-audit': {
-      if (requireManager('Only Owner or Admin can export audit logs.')) break;
+      if (!canSeeAuditLog()) { toast('Only Admin or Owner can export audit logs.', 'err'); break; }
       exportCSV(`SRI_MBS_audit_${today()}.csv`, ['Time_UTC', 'PC_Email', 'Category', 'Event'], (D.audit || []).map(a => [a[0], a[1], a[3] || 'admin', a[2]])); break;
     }
   }
@@ -5101,7 +5198,7 @@ document.addEventListener('change', ev => {
     }
     case 'change-user-role': handleChangeUserRole(el.dataset.user, el.value); break;
     case 'restore-file': {
-      if (!canResetData()) { el.value = ''; return toast('Only the Owner on their Google PC can import backups.', 'err'); }
+      if (!canResetData()) { el.value = ''; return toast('Only Admin on the primary Google PC can import backups.', 'err'); }
       const f = el.files && el.files[0]; if (!f) return;
       if (f.size > MAX_BACKUP_BYTES) { el.value = ''; return toast('File exceeds 5 MB backup limit.', 'err'); }
       const fr = new FileReader();

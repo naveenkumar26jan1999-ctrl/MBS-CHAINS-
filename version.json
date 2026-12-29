@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.0",
   "updated": "2026-12-29",
-  "notes": "Cloud Sync status card, Force Sync Now / Upload Local Data, App Update check, newest-first sorting, Dealer CRUD & Metal Vouchers"
+  "notes": "4-role hierarchy (Admin full control, Owner, Manager, Staff), locked Sync & Security for non-Admins, Users & Activity views, Staff My Password view"
 }

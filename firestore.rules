@@ -17,7 +17,7 @@ rules_version = '2';
 //   Subcollection /shops/{shopId}/bills/{docId}     -> fid==docId, no (immutable), date, time (immutable), code, name, addr, city, pin, phone, rate, hm, pcs, pure, kp, hmG, hmRs, prev, recv, cash, bal, amt, prof, kat (<=4 validated), items (<=100), hk (fixed map or null), updatedAt, updatedBy
 //   Subcollection /shops/{shopId}/activity/{docId}  -> fid==docId, kind ('rec'|'log'|'audit', immutable), date, actor (==callerEmail() when audit), label, amount (==0 when audit), detail, seq, updatedAt, updatedBy
 //   Subcollection /shops/{shopId}/history/{docId}   -> fid==docId==date (YYYY-MM-DD), pendY, pendT, groups (<=500), updatedAt, updatedBy
-//   Subcollection /shops/{shopId}/users/{docId}     -> fid==docId==username (lowercase a-z0-9._- 3..32), displayName, role ('owner'|'admin'|'staff'), active (bool), salt (32 hex), passHash (64 hex PBKDF2-SHA256), iterations (100000..500000), mustChangePassword (bool), createdAt (immutable), updatedAt, updatedBy
+//   Subcollection /shops/{shopId}/users/{docId}     -> fid==docId==username (lowercase a-z0-9._- 3..32), displayName, role ('admin'|'owner'|'manager'|'staff'), active (bool), salt (32 hex), passHash (64 hex PBKDF2-SHA256), iterations (100000..500000), mustChangePassword (bool), createdAt (immutable), updatedAt, updatedBy
 //
 // Access Matrix:
 //   /shops/{shopId}:
@@ -416,7 +416,7 @@ service cloud.firestore {
         && isValidUsername(data.username)
         && data.fid == data.username
         && isNonEmptyStr(data.displayName, 80)
-        && data.role in ['owner', 'admin', 'staff']
+        && data.role in ['admin', 'owner', 'manager', 'staff']
         && data.active is bool
         && isHex32(data.salt)
         && isHex64(data.passHash)

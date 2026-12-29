@@ -211,7 +211,8 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
   padding:1px 6px;border-radius:999px;
   background:var(--acc);color:#fff;
 }
-.user-chip .role-tag.admin{background:var(--gold)}
+.user-chip .role-tag.owner{background:var(--gold)}
+.user-chip .role-tag.manager{background:#1d4ed8}
 .user-chip .role-tag.staff{background:var(--mut)}
 .icon-btn{
   display:inline-flex;align-items:center;justify-content:center;gap:5px;
@@ -788,6 +789,8 @@ details.guide p{margin:8px 0 0;font-size:12.5px;color:var(--mut)}
 .pw-wrap{margin-bottom:8px}
 .pw-toggle svg{width:16px;height:16px}
 .badge-admin{background:var(--gold-soft);color:var(--gold);border:1px solid var(--gold-line)}
+.badge-mgr{background:rgba(29,78,216,.12);color:#1d4ed8;border:1px solid rgba(29,78,216,.28)}
+[data-theme="dark"] .badge-mgr{background:rgba(96,165,250,.18);color:#93c5fd;border-color:rgba(96,165,250,.35)}
 button.save-pill{cursor:pointer;font-family:inherit;transition:border-color .15s,background .15s}
 button.save-pill:hover{border-color:var(--acc);background:var(--acc-soft)}
 .cloud-sync-card{border-color:var(--line-2)}
