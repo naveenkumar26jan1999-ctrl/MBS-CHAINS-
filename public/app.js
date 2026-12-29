@@ -426,6 +426,237 @@ function exportCSV(filename, headers, rows) {
   toast('Downloaded ' + filename, 'ok');
 }
 
+/* ---------- Pure-JS Offline Excel (.xlsx / OOXML) Generator ---------- */
+let _crc32Table = null;
+function crc32Bytes(u8) {
+  if (!_crc32Table) {
+    _crc32Table = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      _crc32Table[i] = c >>> 0;
+    }
+  }
+  let crc = 0xFFFFFFFF;
+  for (let i = 0; i < u8.length; i++) crc = _crc32Table[(crc ^ u8[i]) & 0xFF] ^ (crc >>> 8);
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+function buildZipStored(entries) {
+  const enc = new TextEncoder();
+  const now = new Date();
+  const dosYear = Math.max(1980, now.getUTCFullYear()) - 1980;
+  const dosDate = ((dosYear << 9) | ((now.getUTCMonth() + 1) << 5) | now.getUTCDate()) & 0xFFFF;
+  const dosTime = ((now.getUTCHours() << 11) | (now.getUTCMinutes() << 5) | (now.getUTCSeconds() >> 1)) & 0xFFFF;
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+  for (const ent of entries) {
+    const nameBytes = enc.encode(ent.name);
+    const data = ent.data instanceof Uint8Array ? ent.data : enc.encode(String(ent.data || ''));
+    const crc = crc32Bytes(data);
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const lhv = new DataView(lh.buffer);
+    lhv.setUint32(0, 0x04034B50, true);
+    lhv.setUint16(4, 20, true);
+    lhv.setUint16(6, 0x0800, true); // UTF-8 flag
+    lhv.setUint16(8, 0, true);      // STORE (uncompressed)
+    lhv.setUint16(10, dosTime, true);
+    lhv.setUint16(12, dosDate, true);
+    lhv.setUint32(14, crc, true);
+    lhv.setUint32(18, data.length, true);
+    lhv.setUint32(22, data.length, true);
+    lhv.setUint16(26, nameBytes.length, true);
+    lhv.setUint16(28, 0, true);
+    lh.set(nameBytes, 30);
+    localParts.push(lh, data);
+
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const chv = new DataView(ch.buffer);
+    chv.setUint32(0, 0x02014B50, true);
+    chv.setUint16(4, 20, true);
+    chv.setUint16(6, 20, true);
+    chv.setUint16(8, 0x0800, true);
+    chv.setUint16(10, 0, true);
+    chv.setUint16(12, dosTime, true);
+    chv.setUint16(14, dosDate, true);
+    chv.setUint32(16, crc, true);
+    chv.setUint32(20, data.length, true);
+    chv.setUint32(24, data.length, true);
+    chv.setUint16(28, nameBytes.length, true);
+    chv.setUint16(30, 0, true);
+    chv.setUint16(32, 0, true);
+    chv.setUint16(34, 0, true);
+    chv.setUint16(36, 0, true);
+    chv.setUint32(38, 0, true);
+    chv.setUint32(42, offset, true);
+    ch.set(nameBytes, 46);
+    centralParts.push(ch);
+
+    offset += lh.length + data.length;
+  }
+  const cdSize = centralParts.reduce((a, b) => a + b.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054B50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+  const totalLen = offset + cdSize + eocd.length;
+  const out = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const p of localParts) { out.set(p, pos); pos += p.length; }
+  for (const p of centralParts) { out.set(p, pos); pos += p.length; }
+  out.set(eocd, pos);
+  return out;
+}
+function xmlEsc(v) {
+  return String(v ?? '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+function xlsxSafeText(v) {
+  let s = String(v ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return s;
+}
+function xlsxColName(idx) {
+  let s = '', i = idx + 1;
+  while (i > 0) {
+    const m = (i - 1) % 26;
+    s = String.fromCharCode(65 + m) + s;
+    i = Math.floor((i - 1) / 26);
+  }
+  return s;
+}
+function buildXLSX(sheetName, headers, rows, colWidths, colStyles) {
+  const cleanSheet = xmlEsc(String(sheetName || 'Sheet1').replace(/[\\/:*?\[\]]/g, ' ').trim().slice(0, 31) || 'Sheet1');
+  const numCols = Math.max(1, headers.length);
+  const totalRows = rows.length + 1;
+  const lastRef = `${xlsxColName(numCols - 1)}${totalRows}`;
+  const widths = headers.map((h, i) => {
+    if (colWidths && colWidths[i] > 0) return colWidths[i];
+    let maxLen = String(h ?? '').length;
+    for (const r of rows) {
+      const cell = r[i];
+      const raw = cell && typeof cell === 'object' && 'v' in cell ? cell.v : cell;
+      maxLen = Math.max(maxLen, String(raw ?? '').length);
+    }
+    return Math.min(44, Math.max(10, maxLen + 3));
+  });
+  const colsXml = `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`;
+  const hdrXml = `<row r="1" ht="22" customHeight="1">${headers.map((h, i) =>
+    `<c r="${xlsxColName(i)}1" s="1" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(xlsxSafeText(h))}</t></is></c>`
+  ).join('')}</row>`;
+  const bodyXml = rows.map((r, rIdx) => {
+    const rn = rIdx + 2;
+    const cells = headers.map((_, ci) => {
+      const ref = `${xlsxColName(ci)}${rn}`;
+      const rawCell = r[ci];
+      const isObj = rawCell !== null && typeof rawCell === 'object' && 'v' in rawCell;
+      const val = isObj ? rawCell.v : rawCell;
+      const styleIdx = isObj && rawCell.s != null ? rawCell.s : (colStyles && colStyles[ci] != null ? colStyles[ci] : 0);
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        return `<c r="${ref}" s="${styleIdx}"><v>${val}</v></c>`;
+      }
+      const txt = xlsxSafeText(val ?? '');
+      return `<c r="${ref}" s="${styleIdx === 0 ? 5 : styleIdx}" t="inlineStr"><is><t xml:space="preserve">${xmlEsc(txt)}</t></is></c>`;
+    }).join('');
+    return `<row r="${rn}">${cells}</row>`;
+  }).join('');
+
+  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>`;
+  const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+  const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="${cleanSheet}" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`;
+  const workbookRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+  const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="3">
+    <numFmt numFmtId="164" formatCode="0"/>
+    <numFmt numFmtId="165" formatCode="0.000"/>
+    <numFmt numFmtId="166" formatCode="0.00"/>
+  </numFmts>
+  <fonts count="2">
+    <font><sz val="11"/><color rgb="FF1C2421"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+  </fonts>
+  <fills count="3">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF13613C"/><bgColor indexed="64"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FFD6CFC2"/></left>
+      <right style="thin"><color rgb="FFD6CFC2"/></right>
+      <top style="thin"><color rgb="FFD6CFC2"/></top>
+      <bottom style="thin"><color rgb="FFD6CFC2"/></bottom>
+      <diagonal/>
+    </border>
+  </borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="6">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right"/></xf>
+    <xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right"/></xf>
+    <xf numFmtId="166" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right"/></xf>
+    <xf numFmtId="49" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/>
+  </cellXfs>
+  <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`;
+  const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <dimension ref="A1:${lastRef}"/>
+  <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
+  <sheetFormatPr defaultRowHeight="17"/>
+  ${colsXml}
+  <sheetData>${hdrXml}${bodyXml}</sheetData>
+  <autoFilter ref="A1:${lastRef}"/>
+</worksheet>`;
+
+  const enc = new TextEncoder();
+  return buildZipStored([
+    { name: '[Content_Types].xml', data: enc.encode(contentTypesXml) },
+    { name: '_rels/.rels', data: enc.encode(rootRelsXml) },
+    { name: 'xl/workbook.xml', data: enc.encode(workbookXml) },
+    { name: 'xl/_rels/workbook.xml.rels', data: enc.encode(workbookRelsXml) },
+    { name: 'xl/styles.xml', data: enc.encode(stylesXml) },
+    { name: 'xl/worksheets/sheet1.xml', data: enc.encode(sheetXml) }
+  ]);
+}
+function exportXLSX(filename, sheetName, headers, rows, colWidths, colStyles) {
+  const bytes = buildXLSX(sheetName, headers, rows, colWidths, colStyles);
+  downloadBlob(bytes, filename, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  audit('Exported Excel: ' + filename, 'security');
+  toast('Downloaded ' + filename, 'ok');
+}
+
 /* ---------- Web Crypto & Envelope-Encrypted Vault ---------- */
 const te = new TextEncoder(), td = new TextDecoder();
 const hexOf = buf => [...new Uint8Array(buf)].map(x => x.toString(16).padStart(2, '0')).join('');
@@ -757,7 +988,7 @@ let loginFails = 0;
 let loginLockUntil = 0;
 const SESSION_KEY = 'SMBS_USER_SESSION_V1';
 const PBKDF2_ITERS = 150000;
-const APP_VERSION = '2.8.0';
+const APP_VERSION = '2.9.0';
 const APP_UPDATED = '2026-12-29';
 let cloudInfo = { projectId: '', firestoreDatabaseId: '', authDomain: '' };
 let syncState = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
@@ -4171,10 +4402,15 @@ function vTags() {
     </td>
   </tr>`;
   }).join('');
+  const exportCount = selCount > 0 ? selCount : L.length;
+  const exportScope = selCount > 0 ? String(selCount) : `All ${L.length}`;
   return `<div class="page-head">
     <div><h1 class="page-title">Tags &amp; Barcode Labels</h1><p class="page-sub">Vector PDF &amp; Code 128B · TSC TTP-244 Pro (${w} × ${h} mm) · Auto-fit long names</p></div>
-    <div class="flex">
-      ${selCount > 0 ? `<button type="button" class="btn btn-sec btn-sm" data-action="clear-tag-sel">Clear (${selCount})</button><button type="button" class="btn btn-gold btn-sm" data-action="print-sel-tags">${ICONS.print} Print Selected (${selCount})</button>` : (cur ? `<button type="button" class="btn btn-gold btn-sm" data-action="print-label">${ICONS.print} Print Preview Label</button>` : '')}
+    <div class="flex" style="flex-wrap:wrap;gap:6px">
+      ${selCount > 0 ? `<button type="button" class="btn btn-sec btn-sm" data-action="clear-tag-sel">Clear (${selCount})</button>` : ''}
+      <button type="button" class="btn btn-sec btn-sm" data-action="dl-tags-pdf"${exportCount ? '' : ' disabled'}>${ICONS.dl} Download PDF (${exportScope})</button>
+      <button type="button" class="btn btn-sec btn-sm" data-action="dl-tags-xlsx"${exportCount ? '' : ' disabled'}>${ICONS.dl} Download Excel (${exportScope})</button>
+      ${selCount > 0 ? `<button type="button" class="btn btn-gold btn-sm" data-action="print-sel-tags">${ICONS.print} Print Selected (${selCount})</button>` : (cur ? `<button type="button" class="btn btn-gold btn-sm" data-action="print-label">${ICONS.print} Print Preview Label</button>` : '')}
     </div>
   </div>
   <div class="grid-2">
@@ -4215,10 +4451,12 @@ function vTags() {
     <div style="flex:1;min-width:160px"><label class="fl" for="td2" style="margin-bottom:2px">Tags by Date</label><input type="date" id="td2" value="${esc(d)}" data-change="pick-tdate" style="margin:0"${tdateAll ? ' disabled' : ''}></div>
     <label class="check-row" style="margin:14px 4px 0"><input type="checkbox" data-change="toggle-tdate-all"${tdateAll ? ' checked' : ''}> All Dates</label>
     ${sortSelectHTML('tags', [['new','New → Old'],['old','Old → New'],['wt-lo','Weight: Low → High'],['wt-hi','Weight: High → Low']])}
+    <button type="button" class="btn btn-sec btn-sm" style="margin:14px 0 0" data-action="select-all-tags"${L.length ? '' : ' disabled'}>${allOnDateChecked && L.length ? ICONS.check + ' All Selected (' + L.length + ')' : 'Select All (' + L.length + ')'}</button>
+    ${selCount > 0 ? `<button type="button" class="btn btn-sec btn-sm" style="margin:14px 0 0" data-action="clear-tag-sel">Clear (${selCount})</button>` : ''}
   </div></div>
-  ${selCount > 0 ? `<div class="lbl-sel-bar"><div><b>${selCount} tag(s) selected</b> <span class="mut small">— prints 1 label per page (${w} × ${h} mm PDF)</span></div><div class="flex"><button type="button" class="btn btn-sec btn-sm" data-action="clear-tag-sel">Clear Selection</button><button type="button" class="btn btn-gold btn-sm" data-action="print-sel-tags">${ICONS.print} Print All ${selCount} Labels</button></div></div>` : ''}
+  ${selCount > 0 ? `<div class="lbl-sel-bar"><div><b>${selCount} tag(s) selected</b> <span class="mut small">— print or download (${w} × ${h} mm PDF / Excel .xlsx)</span></div><div class="flex" style="flex-wrap:wrap;gap:6px"><button type="button" class="btn btn-sec btn-sm" data-action="clear-tag-sel">Clear Selection</button><button type="button" class="btn btn-sec btn-sm" data-action="dl-tags-pdf">${ICONS.dl} Download PDF (${selCount})</button><button type="button" class="btn btn-sec btn-sm" data-action="dl-tags-xlsx">${ICONS.dl} Download Excel (${selCount})</button><button type="button" class="btn btn-gold btn-sm" data-action="print-sel-tags">${ICONS.print} Print All ${selCount} Labels</button></div></div>` : ''}
   <div class="card wrap"><table>
-    <thead><tr><th><input type="checkbox" class="tag-chk" data-change="toggle-all-tags" aria-label="Select all tags on this date"${allOnDateChecked ? ' checked' : ''}></th><th>Tag</th><th>Piece</th><th class="num">Pcs</th><th class="num">Gms</th><th class="num">Buy %</th><th class="num">Sell %</th><th>Dealer</th><th class="num">Actions</th></tr></thead>
+    <thead><tr><th><input type="checkbox" class="tag-chk" data-change="toggle-all-tags" aria-label="Select all shown tags"${allOnDateChecked ? ' checked' : ''}></th><th>Tag</th><th>Piece</th><th class="num">Pcs</th><th class="num">Gms</th><th class="num">Buy %</th><th class="num">Sell %</th><th>Dealer</th><th class="num">Actions</th></tr></thead>
     <tbody>${rows || '<tr><td colspan="9" class="mut">No tags on this date.</td></tr>'}</tbody>
   </table></div>`;
 }
@@ -5386,6 +5624,67 @@ function printSelectedTags() {
   openLabelPrintPreview(list);
 }
 
+function getExportTagsList() {
+  const shown = tagsOn(tdate || today());
+  if (selTags.size > 0) {
+    const picked = shown.filter(s => selTags.has(s.code));
+    const pickedCodes = new Set(picked.map(s => s.code));
+    const extras = D.stock
+      .filter(x => x.tg && selTags.has(x.code) && !pickedCodes.has(x.code))
+      .sort((a, b) => String(b.created || '').localeCompare(String(a.created || '')) || (codeNum(b.code) - codeNum(a.code)));
+    return [...picked, ...extras];
+  }
+  return shown;
+}
+
+function downloadTagsPDF(list) {
+  if (!list || !list.length) return toast('No tags available to download as PDF.', 'err');
+  try {
+    const w = LW(), h = LH();
+    const pdfBytes = buildLabelsPDF(list, w, h);
+    const filename = `SRI_MBS_CHAINS_tags_${today()}_${list.length}labels.pdf`;
+    downloadBlob(pdfBytes, filename, 'application/pdf');
+    audit(`Downloaded Tags PDF: ${filename} (${list.length} labels, ${w}x${h}mm)`, 'tag');
+    toast(`Downloaded PDF (${list.length} tag${list.length === 1 ? '' : 's'}).`, 'ok');
+  } catch (err) {
+    console.error('Tag PDF export error:', err);
+    toast('Could not generate Tags PDF: ' + ((err && err.message) || err), 'err');
+  }
+}
+
+function downloadTagsExcel(list) {
+  if (!list || !list.length) return toast('No tags available to download as Excel.', 'err');
+  try {
+    const showP = canSeeProfit();
+    const headers = showP
+      ? ['Tag Code', 'Date', 'Piece Name', 'Pcs', 'Weight g', 'Buy Touch %', 'Buy Pure g', 'Sale Touch %', 'Sale Pure g', 'Dealer', 'Stock Status']
+      : ['Tag Code', 'Date', 'Piece Name', 'Pcs', 'Weight g', 'Sale Touch %', 'Sale Pure g', 'Dealer', 'Stock Status'];
+    const colWidths = showP
+      ? [13, 13, 28, 8, 12, 13, 13, 13, 13, 20, 14]
+      : [13, 13, 28, 8, 12, 13, 13, 20, 14];
+    const colStyles = showP
+      ? [5, 5, 5, 2, 3, 4, 3, 4, 3, 5, 5]
+      : [5, 5, 5, 2, 3, 4, 3, 5, 5];
+    const rows = list.map(s => {
+      const remPcs = bq(s);
+      const remWt = round3(bw(s));
+      const buyTouch = n(s.pt) > 0 ? +n(s.pt).toFixed(2) : +(n(s.j) * 100).toFixed(2);
+      const saleTouch = +n(s.st).toFixed(2);
+      const status = (remPcs <= 0 || remWt <= 0) ? 'Sold / Out' : (remPcs < n(s.aq) || remWt < round3(n(s.aw)) ? 'Partial' : 'In Stock');
+      const buyPure = round3(pureOf(remWt, buyTouch));
+      const salePure = round3(pureOf(remWt, saleTouch));
+      return showP
+        ? [s.code, s.created || D.asOf, s.desc, remPcs, remWt, buyTouch, buyPure, saleTouch, salePure, s.dealer || '', status]
+        : [s.code, s.created || D.asOf, s.desc, remPcs, remWt, saleTouch, salePure, s.dealer || '', status];
+    });
+    const filename = `SRI_MBS_CHAINS_tags_${today()}_${list.length}.xlsx`;
+    exportXLSX(filename, 'Tags', headers, rows, colWidths, colStyles);
+  } catch (err) {
+    console.error('Tag Excel export error:', err);
+    toast('Could not generate Excel (.xlsx): ' + ((err && err.message) || err), 'err');
+  }
+}
+
 window.addEventListener('afterprint', () => {
   if (!printPreviewState) {
     document.body.classList.remove('print-mode-doc', 'print-mode-label');
@@ -5477,6 +5776,14 @@ document.addEventListener('click', ev => {
     case 'print-single-tag': printSingleTag(btn.dataset.code); break;
     case 'print-sel-tags': printSelectedTags(); break;
     case 'clear-tag-sel': selTags.clear(); render(); break;
+    case 'select-all-tags': {
+      const L = tagsOn(tdate || today());
+      if (!L.length) return toast('No tags shown to select.', 'info');
+      L.forEach(s => selTags.add(s.code));
+      render(); break;
+    }
+    case 'dl-tags-pdf': downloadTagsPDF(getExportTagsList()); break;
+    case 'dl-tags-xlsx': downloadTagsExcel(getExportTagsList()); break;
     case 'save-sett': saveSett(); break;
     case 'promote-admin': handlePromoteLegacyOwner(); break;
     case 'add-email': addInvitedEmail(); break;

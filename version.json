@@ -1,5 +1,5 @@
 {
-  "version": "2.8.0",
+  "version": "2.9.0",
   "updated": "2026-12-29",
-  "notes": "Clean SBAH24-matched visual layout for Cloud Sync, Authorized Sync Emails (Primary Admin / Allowed / Remove), Backup & Restore, and Security Code cards"
+  "notes": "Full-width desktop layout (removed left/right margins), 1-click Select All Tags, and direct PDF + real Excel (.xlsx) tag downloads"
 }

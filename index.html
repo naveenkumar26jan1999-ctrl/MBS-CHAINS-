@@ -144,9 +144,10 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
   box-shadow:var(--shadow-sm);
 }
 .header-top{
-  max-width:1180px;
+  max-width:none;
+  width:100%;
   margin:0 auto;
-  padding:10px 16px 8px;
+  padding:10px 20px 8px;
   display:flex;
   align-items:center;
   justify-content:space-between;
@@ -229,9 +230,10 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 .icon-btn svg,.nav-btn svg,.btn svg{width:15px;height:15px;flex-shrink:0}
 
 .app-nav{
-  max-width:1180px;
+  max-width:none;
+  width:100%;
   margin:0 auto;
-  padding:0 12px;
+  padding:0 16px;
   display:flex;
   gap:1px;
   overflow-x:auto;
@@ -262,7 +264,7 @@ body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset
 }
 
 /* ---------- Main Layout ---------- */
-main{max-width:1180px;margin:0 auto;padding:18px 16px 28px}
+main{max-width:none;width:100%;margin:0 auto;padding:16px 20px 28px}
 .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
 .page-title{margin:0;font-family:var(--font-serif);font-size:21px;color:var(--ink);letter-spacing:.01em}
 .page-sub{margin:2px 0 0;color:var(--mut);font-size:12.5px}
