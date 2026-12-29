@@ -754,7 +754,7 @@ let loginFails = 0;
 let loginLockUntil = 0;
 const SESSION_KEY = 'SMBS_USER_SESSION_V1';
 const PBKDF2_ITERS = 150000;
-const APP_VERSION = '2.5.0';
+const APP_VERSION = '2.6.0';
 const APP_UPDATED = '2026-12-29';
 let cloudInfo = { projectId: '', firestoreDatabaseId: '', authDomain: '' };
 let syncState = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
@@ -1059,6 +1059,94 @@ function cloudDbLabel() {
   const proj = (cloudInfo && cloudInfo.projectId) ? cloudInfo.projectId : 'strong-eye-g3rp2';
   const dbId = (cloudInfo && cloudInfo.firestoreDatabaseId) ? cloudInfo.firestoreDatabaseId : 'mbs-chains-db';
   return `${proj} · ${dbId} · asia-southeast1 (Singapore)`;
+}
+
+const FIRESTORE_POOL_BYTES = 1024 * 1024 * 1024; // 1 GB shared cloud pool
+
+function estimateLedgerBytes() {
+  if (!D) return 0;
+  try {
+    const raw = JSON.stringify(D);
+    return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(raw).length : raw.length;
+  } catch {
+    return 0;
+  }
+}
+
+function formatBytes(b) {
+  const v = Math.max(0, Number(b) || 0);
+  if (v < 1024) return `${Math.round(v)} B`;
+  if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
+  return `${(v / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function appShareUrl() {
+  try {
+    return `${window.location.origin}${window.location.pathname}`;
+  } catch {
+    return 'https://naveenkumar26jan1999-ctrl.github.io/MBS-CHAINS-/';
+  }
+}
+
+function copyToClipboard(text, okMsg = 'Copied!') {
+  const str = String(text || '');
+  if (!str) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(str).then(() => toast(okMsg, 'ok')).catch(() => fallbackCopy(str, okMsg));
+  } else {
+    fallbackCopy(str, okMsg);
+  }
+}
+
+function fallbackCopy(str, okMsg) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = str;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+    toast(okMsg, 'ok');
+  } catch {
+    toast('Could not copy automatically. Please copy manually.', 'err');
+  }
+}
+
+function buildInviteText(email) {
+  const shop = (D && SET().name) || 'SRI MBS CHAINS';
+  const url = appShareUrl();
+  const line = email ? `Authorized Google Email: ${email}\n` : '';
+  return `${shop} — Shared Cloud Ledger\n${line}Open link: ${url}\n\n1. Click "Connect PC with Google Email" and sign in with your authorized Gmail ID.\n2. Enter your User ID & Password.\n(Uses shared Firebase cloud storage — 0 KB taken from your Gmail / Google Drive.)`;
+}
+
+async function shareSnapshotByEmail() {
+  if (requireAdmin('Only Admin can share a full data snapshot.')) return;
+  const shop = SET().name || 'SRI MBS CHAINS';
+  const fileName = `SRI_MBS_CHAINS_snapshot_${today()}.json`;
+  const json = JSON.stringify(D, null, 2);
+  try {
+    const file = new File([json], fileName, { type: 'application/json' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({
+        title: `${shop} — Data Snapshot (${today()})`,
+        text: `Shared data snapshot from ${me.email || 'Admin'} (${D.bills.length} bills, ${D.stock.length} stock SKUs).`,
+        files: [file]
+      });
+      audit('Shared JSON snapshot via device share menu', 'security');
+      toast('Snapshot shared!', 'ok');
+      return;
+    }
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
+  }
+  downloadBlob(json, fileName, 'application/json');
+  const subj = encodeURIComponent(`${shop} — Ledger Data Snapshot (${today()})`);
+  const body = encodeURIComponent(`Hi,\n\nI have downloaded the latest ${shop} ledger snapshot (${fileName}, ${D.bills.length} bills, ${D.stock.length} stock items).\nPlease attach ${fileName} from your Downloads folder before sending.\n\nNote: Live multi-PC sync uses shared Firebase cloud storage (0 KB from Gmail / Google Drive): ${appShareUrl()}`);
+  window.open(`mailto:?subject=${subj}&body=${body}`, '_blank', 'noopener,noreferrer');
+  audit('Downloaded JSON snapshot & opened email composer', 'security');
+  toast(`Downloaded ${fileName}. Attach it in the email window.`, 'ok');
 }
 
 function savePillLabel() {
@@ -1804,7 +1892,7 @@ function authHTML() {
         <h2>SRI MBS CHAINS</h2>
         <p>Gold Chain Wholesale Ledger</p>
       </div>
-      <div class="vault-note">${ICONS.lock}<div><b>Step 1 · Cloud Data Sharing.</b> Connect this PC with an authorized Google Email ID to sync data live across PCs. After connecting, sign in using your <b>Owner / Admin / Staff User ID &amp; Password</b>.</div></div>
+      <div class="vault-note">${ICONS.lock}<div><b>Step 1 · Cloud Data Sharing.</b> Connect this PC with an authorized Google Email ID (Admin, Owner, or Manager) to share the same cloud ledger live. After connecting, sign in with your <b>User ID &amp; Password</b>.</div></div>
       ${authErr ? `<div class="alert alert-err" role="alert">${ICONS.warn}<div>${esc(authErr)}</div></div>` : ''}
       <button id="googleSignInBtn" type="button" class="google-btn" data-action="google-signin">${GOOGLE_G_SVG}<span>Connect PC with Google Email</span></button>
       ${authNeedsNewTab ? `<a class="signin-link" href="${esc(authStandaloneUrl || window.location.href)}" target="_blank" rel="noopener noreferrer">Open in Browser to Sign In</a>` : ''}
@@ -1818,7 +1906,7 @@ function authHTML() {
   if (!activeShopId && userShops.length > 0) {
     const cards = userShops.map((s, idx) => `<button type="button" class="shop-item" data-action="select-shop" data-idx="${idx}">
       <div><div class="bold">${esc(s.name || 'SRI MBS CHAINS')}</div><div class="mut small">Shared by: ${esc(s.ownerEmail || '')}</div></div>
-      <span class="badge ${s._role === 'owner' ? 'badge-pos' : 'badge-gold'}">${esc(s._role === 'owner' ? 'Owner Email' : 'Shared PC')}</span>
+      <span class="badge ${s._role === 'owner' ? 'badge-pos' : 'badge-gold'}">${esc(s._role === 'owner' ? 'Primary Email' : 'Shared Email')}</span>
     </button>`).join('');
     return `<div class="auth-shell"><div class="auth-card">
       <div class="auth-brand"><div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div><h2>Choose Shop Ledger</h2><p>Cloud email: ${esc(authUser.email || '')}</p></div>
@@ -1834,20 +1922,27 @@ function authHTML() {
     return `<div class="auth-shell"><div class="auth-card">
       <div class="auth-brand">
         <div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div>
-        <h2>Welcome to SRI MBS CHAINS</h2>
+        <h2>Join Shared Ledger</h2>
         <p>Cloud email: <b>${esc(authUser.email || '')}</b></p>
       </div>
-      <div class="vault-note">${ICONS.cust}<div>No shared shop ledger is linked to this email yet. To join another PC's ledger, ask the owner to authorize <b>${esc(authUser.email || '')}</b> under <b>Security → Authorized Email IDs</b>, then click Refresh.</div></div>
+      <div class="vault-note">${ICONS.cust}<div>No shared shop ledger is linked to this email yet. Ask your <b>Admin</b> to open <b>Sync &amp; Security → Share Data Between Emails</b> and add the email below, then click <b>Refresh / Check Access</b>.<br><span class="mut">Uses shared Firebase cloud storage — <b>0 KB</b> taken from your personal Gmail / Google Drive.</span></div></div>
+      <div class="share-link-box">
+        <code>${esc(authUser.email || '')}</code>
+        <button type="button" class="btn btn-gold btn-sm" data-action="copy-my-email">Copy My Email</button>
+      </div>
       ${authErr ? `<div class="alert alert-err" role="alert">${ICONS.warn}<div>${esc(authErr)}</div></div>` : ''}
-      <form data-submit="create-shop">
-        <label class="fl" for="newShopName">Or Start a Fresh Empty Ledger</label>
-        <input id="newShopName" value="SRI MBS CHAINS" maxlength="80" placeholder="Shop name">
-        <button id="createShopBtn" type="submit" class="btn btn-block">${ICONS.plus} Create Fresh Shop Ledger</button>
-      </form>
-      <div class="flex mt12">
-        <button type="button" class="btn btn-sec btn-sm grow" data-action="refresh-shops">Refresh / Check Access</button>
+      <div class="flex mt8">
+        <button type="button" class="btn btn-sm grow" data-action="refresh-shops">Refresh / Check Access</button>
         <button type="button" class="btn btn-sec btn-sm grow" data-action="sign-out">Disconnect Email</button>
       </div>
+      <details class="fresh-shop">
+        <summary>Starting a brand new separate shop? (Not joining an existing ledger)</summary>
+        <form data-submit="create-shop">
+          <label class="fl" for="newShopName">New Shop Name</label>
+          <input id="newShopName" value="SRI MBS CHAINS" maxlength="80" placeholder="Shop name">
+          <button id="createShopBtn" type="submit" class="btn btn-sec btn-block">${ICONS.plus} Create Fresh Shop Ledger</button>
+        </form>
+      </details>
     </div></div>`;
   }
   if (!shopUsersLoaded) {
@@ -4239,12 +4334,18 @@ function vHelp() {
     <table><thead><tr><th>Time (UTC)</th><th>PC Email</th><th>Category</th><th>Event (User ID &amp; Action)</th></tr></thead><tbody>${actRows || '<tr><td colspan="4" class="mut">No activity yet.</td></tr>'}</tbody></table>
   </div>`;
 
+  const usedBytes = estimateLedgerBytes();
+  const usedPct = Math.min(100, (usedBytes / FIRESTORE_POOL_BYTES) * 100);
+  const usedPctLabel = usedPct > 0 && usedPct < 0.01 ? '<0.01%' : usedPct.toFixed(2) + '%';
+  const poolBarCls = usedPct >= 85 ? 'full' : usedPct >= 70 ? 'warn' : '';
+  const usedLabel = formatBytes(usedBytes);
+
   // Manager: ONLY Add/Manage Staff Users (Sync & Security completely locked)
   if (manager) {
     return `<div class="page-head">
       <div>
         <h1 class="page-title">Users</h1>
-        <p class="page-sub">Signed in as <b class="mono">${esc(me.username)}</b> (Manager) · Add or manage Staff login IDs</p>
+        <p class="page-sub">Signed in as <b class="mono">${esc(me.username)}</b> (Manager) · Add or manage Staff login IDs · Shared Cloud Storage: <b>${esc(usedLabel)}</b> (0 KB from Gmail / Drive)</p>
       </div>
     </div>
     ${usersCard}`;
@@ -4255,14 +4356,14 @@ function vHelp() {
     const upgradeCard = isGoogleOwner() && !hasActiveAdmin
       ? `<div class="card card-gold">
           <div class="card-hd"><h2 class="card-title">${ICONS.help}Role Upgrade Available</h2><span class="badge badge-gold">One-time Setup</span></div>
-          <div class="mut small mb8">Full control (including <b>Sync &amp; Security</b>, Cloud Sync, Backup &amp; Updates) now belongs to the <b>Admin</b> role. No active Admin account exists yet — click below to upgrade your current account (<b class="mono">${esc(me.username)}</b>) to <b>Admin</b>.</div>
+          <div class="mut small mb8">Full control (including <b>Sync &amp; Security</b>, Email-to-Email Sharing, Cloud Sync, Backup &amp; Updates) now belongs to the <b>Admin</b> role. No active Admin account exists yet — click below to upgrade your current account (<b class="mono">${esc(me.username)}</b>) to <b>Admin</b>.</div>
           <button type="button" class="btn btn-gold btn-sm" data-action="promote-admin">${ICONS.check} Upgrade to Admin (Full Control)</button>
         </div>`
       : '';
     return `<div class="page-head">
       <div>
         <h1 class="page-title">Users &amp; Activity</h1>
-        <p class="page-sub">Signed in as <b class="mono">${esc(me.username)}</b> (Owner) · Add Staff users &amp; view Activity Log</p>
+        <p class="page-sub">Signed in as <b class="mono">${esc(me.username)}</b> (Owner) · Add Staff users &amp; view Activity Log · Shared Cloud Storage: <b>${esc(usedLabel)}</b> (0 KB from Gmail / Drive)</p>
       </div>
     </div>
     ${upgradeCard}
@@ -4279,8 +4380,24 @@ function vHelp() {
   const syncBadge = syncBadgeInfo();
   const googleRoleLabel = isGoogleOwner() ? 'Primary PC' : 'Authorized Member';
   const invited = activeShopMeta ? (activeShopMeta.invitedEmails || []) : [];
-  const emailRows = `<div class="email-row"><div><b class="small">${esc(activeShopMeta ? activeShopMeta.ownerEmail : me.email)}</b> <span class="badge badge-pos">Primary Email</span></div></div>` +
-    invited.map(em => `<div class="email-row"><div><span class="small mono">${esc(em)}</span> <span class="badge badge-gold">Authorized Member</span></div>${emailMgr ? `<button type="button" class="btn btn-danger btn-sm" data-action="rm-email" data-email="${esc(em)}">Remove</button>` : ''}</div>`).join('');
+  const shareUrl = appShareUrl();
+  const waShareHref = 'https://wa.me/?text=' + encodeURIComponent(buildInviteText(''));
+  const primaryEmail = activeShopMeta ? activeShopMeta.ownerEmail : me.email;
+  const emailRows = `<div class="email-row-share">
+      <div><b class="small mono">${esc(primaryEmail)}</b> <span class="badge badge-pos">Primary Email</span><div class="mut small">Shares central cloud database (0 KB Gmail / Drive)</div></div>
+      <div class="email-actions"><button type="button" class="btn btn-sec btn-sm" data-action="copy-email-invite" data-email="${esc(primaryEmail)}">Copy Invite</button></div>
+    </div>` +
+    invited.map(em => {
+      const mailHref = `mailto:${encodeURIComponent(em)}?subject=${encodeURIComponent((SET().name || 'SRI MBS CHAINS') + ' — Shared Ledger Invite')}&body=${encodeURIComponent(buildInviteText(em))}`;
+      return `<div class="email-row-share">
+        <div><span class="small mono bold">${esc(em)}</span> <span class="badge badge-gold">Shared Email</span><div class="mut small">Live access to shared pool (0 KB personal Gmail / Drive)</div></div>
+        <div class="email-actions">
+          <button type="button" class="btn btn-sec btn-sm" data-action="copy-email-invite" data-email="${esc(em)}">Copy Invite</button>
+          <a class="btn btn-sec btn-sm btn-link-sm" href="${esc(mailHref)}">Email Invite</a>
+          ${emailMgr ? `<button type="button" class="btn btn-danger btn-sm" data-action="rm-email" data-email="${esc(em)}">Remove</button>` : ''}
+        </div>
+      </div>`;
+    }).join('');
 
   const updBadge = updateState.status === 'available'
     ? `<span class="badge badge-gold">Update Ready: v${esc(updateState.remoteVersion)}</span>`
@@ -4333,6 +4450,36 @@ function vHelp() {
     </div>
   </div>
 
+  <div class="card card-gold">
+    <div class="card-hd">
+      <div>
+        <h2 class="card-title">${ICONS.cust}Share Data Between Emails (Shared Cloud Storage)</h2>
+        <div class="mut small" style="margin-top:2px">Add <b>Admin, Owner, and Manager Gmail IDs</b> below to share ONE central cloud database live across PCs.</div>
+      </div>
+      <span class="badge badge-gold">${invited.length + 1} / 21 Email ID(s)</span>
+    </div>
+    <div class="sync-box" style="margin-bottom:10px">
+      <div class="flex" style="justify-content:space-between;align-items:baseline">
+        <span class="sync-box-lbl" style="margin:0">Shared Cloud Storage Pool (Firebase Firestore)</span>
+        <span class="small bold">${esc(usedLabel)} / 1,024 MB (${esc(usedPctLabel)})</span>
+      </div>
+      <div class="storage-bar"><div class="storage-bar-fill ${poolBarCls}" style="width:${Math.max(0.5, usedPct).toFixed(2)}%"></div></div>
+      <div class="sync-box-sub"><b>0 KB used</b> from your personal Gmail / Google Drive! Admin, Owner &amp; Manager all share this central cloud storage pool — no one's email storage fills up.</div>
+    </div>
+    <div class="share-link-box">
+      <code>${esc(shareUrl)}</code>
+      <button type="button" class="btn btn-sec btn-sm" data-action="copy-share-link">Copy Link</button>
+      <a class="btn btn-gold btn-sm btn-link-sm" href="${esc(waShareHref)}" target="_blank" rel="noopener noreferrer">WhatsApp Invite</a>
+      <button type="button" class="btn btn-sec btn-sm" data-action="share-snapshot">${ICONS.dl} Share Data Snapshot</button>
+    </div>
+    <div class="email-list">${emailRows}</div>
+    ${emailMgr ? `<div class="row-tight mt8">
+      <input id="invEmail" type="email" placeholder="owner@gmail.com or manager@gmail.com" style="margin:0">
+      <button type="button" class="btn btn-gold btn-sm" data-action="add-email">${ICONS.plus} Authorize &amp; Share</button>
+    </div>
+    <div class="mut small mt8"><b>How to connect Owner / Manager PC:</b> (1) Add their Gmail ID above &amp; click <b>Authorize &amp; Share</b>. (2) Send them the <b>Copy Link</b> / <b>WhatsApp Invite</b> / <b>Email Invite</b>. (3) They sign in with their Gmail and enter their User ID &amp; Password.</div>` : `<div class="mut small mt8">Only Admin on the primary Google PC (<b>${esc(primaryEmail)}</b>) can add or remove shared emails.</div>`}
+  </div>
+
   <div class="grid-2">
     <div class="card">
       <div class="card-hd"><h2 class="card-title">${ICONS.dl}Backup, Restore &amp; Reset</h2>${backupAgeDays !== null ? `<span class="badge ${backupAgeDays > 7 ? 'badge-warn' : 'badge-pos'}">Last: ${backupAgeDays === 0 ? 'Today' : backupAgeDays + 'd ago'}</span>` : '<span class="badge badge-mut">Optional local copy</span>'}</div>
@@ -4377,18 +4524,9 @@ function vHelp() {
 
   <div class="grid-2">
     ${myPwCard}
-    <div class="card">
-      <div class="card-hd"><h2 class="card-title">${ICONS.cust}Authorized Email IDs (Data Sharing)</h2><span class="badge badge-gold">${invited.length + 1} PC email(s)</span></div>
-      <div class="mut small mb8">Email IDs are <b>only for authorizing PCs to share this cloud ledger</b> live. Opening the shop uses the User ID &amp; Password above.</div>
-      <div class="email-list">${emailRows}</div>
-      ${emailMgr ? `<div class="row-tight mt8">
-        <input id="invEmail" type="email" placeholder="second-pc@gmail.com" style="margin:0">
-        <button type="button" class="btn btn-sm" data-action="add-email">${ICONS.plus} Authorize Email</button>
-      </div>` : `<div class="mut small mt8">Only Admin on the primary Google PC (${esc(activeShopMeta ? activeShopMeta.ownerEmail : '')}) can authorize or remove sharing emails.</div>`}
-    </div>
+    <div class="card wrap"><div class="card-hd"><h2 class="card-title">${ICONS.check}Self-Test &amp; Integrity Checks</h2></div><table><tbody>${T.map(([a, p]) => `<tr><td>${esc(a)}</td><td class="num"><span class="badge ${p ? 'badge-pos' : 'badge-neg'}">${p ? 'PASS' : 'FAIL'}</span></td></tr>`).join('')}</tbody></table></div>
   </div>
 
-  <div class="card wrap"><div class="card-hd"><h2 class="card-title">${ICONS.check}Self-Test &amp; Integrity Checks</h2></div><table><tbody>${T.map(([a, p]) => `<tr><td>${esc(a)}</td><td class="num"><span class="badge ${p ? 'badge-pos' : 'badge-neg'}">${p ? 'PASS' : 'FAIL'}</span></td></tr>`).join('')}</tbody></table></div>
   ${auditCard}`;
 }
 
@@ -5070,6 +5208,10 @@ document.addEventListener('click', ev => {
     case 'promote-admin': handlePromoteLegacyOwner(); break;
     case 'add-email': addInvitedEmail(); break;
     case 'rm-email': removeInvitedEmail(btn.dataset.email); break;
+    case 'copy-my-email': copyToClipboard(authUser && authUser.email ? authUser.email : '', 'Email copied! Send this to Admin to get shared access.'); break;
+    case 'copy-share-link': copyToClipboard(appShareUrl(), 'App share link copied!'); break;
+    case 'copy-email-invite': copyToClipboard(buildInviteText(btn.dataset.email || ''), 'Invite message copied! Paste in WhatsApp or Email.'); break;
+    case 'share-snapshot': shareSnapshotByEmail(); break;
     case 'reset-user-pw': handleResetUserPw(btn.dataset.user); break;
     case 'toggle-user-active': handleToggleUserActive(btn.dataset.user); break;
     case 'del-user': handleDeleteUser(btn.dataset.user); break;

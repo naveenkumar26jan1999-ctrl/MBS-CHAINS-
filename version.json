@@ -1,5 +1,5 @@
 {
-  "version": "2.5.0",
+  "version": "2.6.0",
   "updated": "2026-12-29",
-  "notes": "4-role hierarchy (Admin full control, Owner, Manager, Staff), locked Sync & Security for non-Admins, Users & Activity views, Staff My Password view"
+  "notes": "Shared Cloud Storage Pool meter (0 KB personal Gmail/Drive used), Email-to-Email sharing & invite links (Copy/WhatsApp/Email), safer join screen for Owner & Manager"
 }
