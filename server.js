@@ -96,6 +96,11 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (p === '/version.json') {
+    sendFile(res, path.join(ROOT, 'version.json'), 'application/json; charset=utf-8', 'no-store');
+    return;
+  }
+
   if (p === '/assets/firebase-bundle.js' || p === '/public/firebase-bundle.js') {
     sendFile(res, BUNDLE_PATH, 'application/javascript; charset=utf-8', 'public, max-age=3600');
     return;

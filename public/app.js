@@ -754,9 +754,15 @@ let loginFails = 0;
 let loginLockUntil = 0;
 const SESSION_KEY = 'SMBS_USER_SESSION_V1';
 const PBKDF2_ITERS = 150000;
+const APP_VERSION = '2.4.0';
+const APP_UPDATED = '2026-12-29';
+let cloudInfo = { projectId: '', firestoreDatabaseId: '', authDomain: '' };
 let syncState = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
 let syncErrMsg = '';
 let lastSyncedAt = '';
+let lastSyncedFull = '';
+let syncBusy = false;
+let updateState = { checking: false, remoteVersion: '', remoteUpdated: '', notes: '', status: '', checkedAt: '' };
 let lastSyncedSnap = null;
 let pendingRemoteRender = false;
 let loadedCols = new Set();
@@ -1025,8 +1031,35 @@ function serializeLedger(d) {
   return { shop: serializeShopFields(d), customers, pending, stock, bills, activity, history };
 }
 
+function formatSyncFull(d = new Date()) {
+  try {
+    return d.toLocaleString('en-US', { month: 'numeric', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  } catch {
+    return d.toISOString().replace('T', ' ').slice(0, 19);
+  }
+}
+
+function markSyncedNow() {
+  const now = new Date();
+  lastSyncedAt = now.toTimeString().slice(0, 5);
+  lastSyncedFull = formatSyncFull(now);
+}
+
+function syncBadgeInfo() {
+  if (syncBusy || syncState === 'saving') return { label: 'Syncing…', cls: 'badge-warn' };
+  if (syncState === 'error') return { label: 'Sync Error', cls: 'badge-neg' };
+  if (lastSyncedFull || syncState === 'saved') return { label: 'Synced', cls: 'badge-pos' };
+  return { label: 'Connecting…', cls: 'badge-mut' };
+}
+
+function cloudDbLabel() {
+  const proj = (cloudInfo && cloudInfo.projectId) ? cloudInfo.projectId : 'strong-eye-g3rp2';
+  const dbId = (cloudInfo && cloudInfo.firestoreDatabaseId) ? cloudInfo.firestoreDatabaseId : 'mbs-chains-db';
+  return `${proj} · ${dbId} · asia-southeast1 (Singapore)`;
+}
+
 function savePillLabel() {
-  if (syncState === 'saving') return 'Syncing…';
+  if (syncBusy || syncState === 'saving') return 'Syncing…';
   if (syncState === 'error') return 'Sync error';
   if (lastSyncedAt) return 'Synced ' + lastSyncedAt;
   return 'Live Sync';
@@ -1034,10 +1067,19 @@ function savePillLabel() {
 
 function updateSavePill() {
   const el = document.getElementById('savePill');
-  if (!el) return;
-  el.innerHTML = `<span class="sync-dot"></span><span>${esc(savePillLabel())}</span>`;
-  el.title = syncErrMsg || 'Live multi-device cloud sync active';
-  el.className = 'save-pill' + (syncState === 'saving' ? ' saving' : syncState === 'error' ? ' err' : '');
+  if (el) {
+    el.innerHTML = `<span class="sync-dot"></span><span>${esc(savePillLabel())}</span>`;
+    el.title = (syncErrMsg ? syncErrMsg + ' · ' : '') + 'Click to open Cloud Sync, Backup & Updates';
+    el.className = 'save-pill' + ((syncBusy || syncState === 'saving') ? ' saving' : syncState === 'error' ? ' err' : '');
+  }
+  const bd = document.getElementById('cloudSyncBadge');
+  if (bd) {
+    const info = syncBadgeInfo();
+    bd.className = 'badge ' + info.cls;
+    bd.textContent = info.label;
+  }
+  const ts = document.getElementById('cloudLastSynced');
+  if (ts) ts.textContent = lastSyncedFull || 'Waiting for sync…';
 }
 
 function queueSave() {
@@ -1074,7 +1116,7 @@ function queueSave() {
   saveQueue = saveQueue.then(async () => {
     try {
       await window.SMBSCloud.commitOperations(activeShopId, ops);
-      lastSyncedAt = new Date().toTimeString().slice(0, 5);
+      markSyncedNow();
       syncState = 'saved';
       storageError = '';
       updateSavePill();
@@ -1087,6 +1129,83 @@ function queueSave() {
     }
   });
   return saveQueue;
+}
+
+async function forceSyncNow() {
+  if (requireAuth()) return;
+  if (!activeShopId || !authUser || !D) return toast('Connect your Google email first.', 'err');
+  if (syncBusy) return;
+  syncBusy = true;
+  syncState = 'saving';
+  syncErrMsg = '';
+  updateSavePill();
+  render();
+  try {
+    try { await saveQueue; } catch {}
+    const nextSnap = serializeLedger(D);
+    const prevSnap = lastSyncedSnap || { shop: {}, customers: {}, pending: {}, stock: {}, bills: {}, activity: {}, history: {} };
+    const myEmail = (authUser.email || '').trim().toLowerCase();
+    const ops = [{ type: 'shopUpdate', data: nextSnap.shop }];
+    let count = 0;
+    for (const col of ['customers', 'pending', 'stock', 'bills', 'history']) {
+      for (const [id, docObj] of Object.entries(nextSnap[col] || {})) {
+        ops.push({ type: 'set', col, id, data: docObj });
+        count++;
+      }
+    }
+    const prevAct = prevSnap.activity || {};
+    for (const [id, docObj] of Object.entries(nextSnap.activity || {})) {
+      if (docObj.kind === 'audit') {
+        if (!prevAct[id] && myEmail && docObj.actor === myEmail) {
+          ops.push({ type: 'set', col: 'activity', id, data: docObj });
+          count++;
+        }
+      } else {
+        ops.push({ type: 'set', col: 'activity', id, data: docObj });
+        count++;
+      }
+    }
+    await window.SMBSCloud.commitOperations(activeShopId, ops);
+    lastSyncedSnap = JSON.parse(JSON.stringify(nextSnap));
+    markSyncedNow();
+    syncState = 'saved';
+    storageError = '';
+    toast(`Cloud synced! (${count} record(s) verified & uploaded)`, 'ok');
+  } catch (err) {
+    syncState = 'error';
+    syncErrMsg = (err && err.error) ? err.error : 'Cloud sync failed.';
+    storageError = 'Cloud sync failed: ' + syncErrMsg;
+    toast(storageError, 'err');
+  } finally {
+    syncBusy = false;
+    updateSavePill();
+    render();
+  }
+}
+
+async function checkForAppUpdate() {
+  if (updateState.checking) return;
+  updateState.checking = true;
+  render();
+  try {
+    const resp = await fetch('./version.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!resp.ok) throw new Error('Could not reach update manifest.');
+    const info = await resp.json();
+    const rv = String(info.version || '').trim();
+    const ru = String(info.updated || '').trim();
+    const checkedAt = formatSyncFull(new Date());
+    if (rv && rv !== APP_VERSION) {
+      updateState = { checking: false, remoteVersion: rv, remoteUpdated: ru, notes: String(info.notes || ''), status: 'available', checkedAt };
+      toast(`New version v${rv} available! Click "Reload Now to Update".`, 'ok');
+    } else {
+      updateState = { checking: false, remoteVersion: rv || APP_VERSION, remoteUpdated: ru || APP_UPDATED, notes: String(info.notes || ''), status: 'latest', checkedAt };
+      toast(`App is up to date (v${APP_VERSION}).`, 'ok');
+    }
+  } catch (err) {
+    updateState = { checking: false, remoteVersion: '', remoteUpdated: '', notes: '', status: 'error', checkedAt: formatSyncFull(new Date()) };
+    toast('Could not check for update. Check your internet connection.', 'err');
+  }
+  render();
 }
 
 function save() { return queueSave(); }
@@ -1156,7 +1275,7 @@ function applyRemoteShop(docData) {
   D.lastBackupAt = docData.lastBackupAt || '';
   if (!lastSyncedSnap) lastSyncedSnap = serializeLedger(D);
   else lastSyncedSnap.shop = serializeShopFields(D);
-  lastSyncedAt = new Date().toTimeString().slice(0, 5);
+  markSyncedNow();
   syncState = 'saved';
   updateSavePill();
   if (!isTypingInForm() && !modalState && !printPreviewState) render();
@@ -1232,7 +1351,7 @@ function applyRemoteCollection(colName, docs) {
     });
   }
   lastSyncedSnap[colName] = map;
-  lastSyncedAt = new Date().toTimeString().slice(0, 5);
+  markSyncedNow();
   syncState = 'saved';
   updateSavePill();
   if (!isTypingInForm() && !modalState && !printPreviewState) render();
@@ -1354,6 +1473,9 @@ function stopLedgerListeners() {
   dr = emptyDraft();
   invNo = 0; editNo = 0; edCust = ''; editTag = '';
   syncState = 'idle';
+  syncBusy = false;
+  lastSyncedAt = '';
+  lastSyncedFull = '';
   syncErrMsg = '';
   storageError = '';
 }
@@ -1826,7 +1948,7 @@ const TABS = [
   ['srep', 'Stock report', 'srep'],
   ['daily', 'Daily report', 'daily'],
   ['rep', 'Reports', 'rep'],
-  ['help', 'Security', 'help']
+  ['help', 'Sync & Security', 'help']
 ];
 
 function renderHeader() {
@@ -1850,7 +1972,7 @@ function renderHeader() {
       <button type="button" class="rate-pill" data-action="go" data-tab="rep" title="Gold rate & making charge settings">
         <span class="rate-dot"></span><span>${rs(SET().rate)}/g</span><span class="mut">· HM ₹${SET().hm}</span>
       </button>
-      <span id="savePill" class="save-pill ${syncState === 'saving' ? 'saving' : syncState === 'error' ? 'err' : ''}" title="${esc(syncErrMsg || 'Live multi-PC sync via ' + (me.email || ''))}"><span class="sync-dot"></span><span>${esc(savePillLabel())}</span></span>
+      <button type="button" id="savePill" class="save-pill ${(syncBusy || syncState === 'saving') ? 'saving' : syncState === 'error' ? 'err' : ''}" data-action="go" data-tab="help" title="${esc((syncErrMsg ? syncErrMsg + ' · ' : '') + 'Click to open Cloud Sync, Backup & Updates')}"><span class="sync-dot"></span><span>${esc(savePillLabel())}</span></button>
       <span class="user-chip" title="${esc((me.displayName || me.username) + ' · Sync: ' + me.email)}"><span>${esc(me.username)}</span><span class="role-tag ${me.role === 'owner' ? '' : me.role}">${esc(me.role)}</span></span>
       <button type="button" class="icon-btn" data-action="toggle-theme" title="Toggle light/dark theme" aria-label="Toggle theme">${isDark ? ICONS.sun : ICONS.moon}</button>
       <button type="button" class="icon-btn" data-action="switch-user" title="Lock & switch User ID">${ICONS.cust}<span class="v-txt">Switch User</span></button>
@@ -3955,7 +4077,10 @@ function vRep() {
         <div><label class="fl" for="sr">Gold Rate ₹/g</label><input id="sr" type="number" min="1" value="${esc(SET().rate)}" ${!own ? 'disabled' : ''}></div>
         <div><label class="fl" for="sh">Making ₹/pc</label><input id="sh" type="number" min="0" value="${esc(SET().hm)}" ${!own ? 'disabled' : ''}></div>
       </div>
-      ${own ? `<button type="button" class="btn" data-action="save-sett">Save Settings</button>` : ''}
+      <div class="flex mt4">
+        ${own ? `<button type="button" class="btn" data-action="save-sett">Save Settings</button>` : ''}
+        <button type="button" class="btn btn-sec" data-action="go" data-tab="help">${ICONS.help} Cloud Sync, Auth &amp; Backup →</button>
+      </div>
     </div>
   </div>`;
 }
@@ -3996,9 +4121,12 @@ function vHelp() {
   const passCount = T.filter(x => x[1]).length;
   const score = Math.round((passCount / T.length) * 100);
   const backupAgeDays = D.lastBackupAt ? Math.floor((Date.now() - Date.parse(D.lastBackupAt)) / 86400e3) : null;
+  const backupFull = D.lastBackupAt ? formatSyncFull(new Date(D.lastBackupAt)) : '';
+  const syncBadge = syncBadgeInfo();
+  const googleRoleLabel = isGoogleOwner() ? 'Owner' : 'Authorized Member';
   const invited = activeShopMeta ? (activeShopMeta.invitedEmails || []) : [];
-  const emailRows = `<div class="email-row"><div><b class="small">${esc(activeShopMeta ? activeShopMeta.ownerEmail : me.email)}</b> <span class="badge badge-pos">Owner Email</span></div></div>` +
-    invited.map(em => `<div class="email-row"><span class="small mono">${esc(em)}</span>${emailMgr ? `<button type="button" class="btn btn-danger btn-sm" data-action="rm-email" data-email="${esc(em)}">Remove</button>` : '<span class="badge badge-gold">Shared PC</span>'}</div>`).join('');
+  const emailRows = `<div class="email-row"><div><b class="small">${esc(activeShopMeta ? activeShopMeta.ownerEmail : me.email)}</b> <span class="badge badge-pos">Owner</span></div></div>` +
+    invited.map(em => `<div class="email-row"><div><span class="small mono">${esc(em)}</span> <span class="badge badge-gold">Authorized Member</span></div>${emailMgr ? `<button type="button" class="btn btn-danger btn-sm" data-action="rm-email" data-email="${esc(em)}">Remove</button>` : ''}</div>`).join('');
 
   const userRows = shopUsers.map(u => {
     const isSelf = u.username === me.username;
@@ -4035,21 +4163,93 @@ function vHelp() {
   const actList = (D.audit || []).filter(a => auditCat === 'all' || (a[3] || 'admin') === auditCat).slice(0, 60);
   const actRows = actList.map(a => `<tr><td class="mono small mut">${esc(a[0])}</td><td class="bold small">${esc(a[1])}</td><td><span class="badge badge-mut">${esc(a[3] || 'admin')}</span></td><td>${esc(a[2])}</td></tr>`).join('');
 
+  const updBadge = updateState.status === 'available'
+    ? `<span class="badge badge-gold">Update Ready: v${esc(updateState.remoteVersion)}</span>`
+    : updateState.status === 'latest'
+      ? `<span class="badge badge-pos">Up to Date</span>`
+      : updateState.status === 'error'
+        ? `<span class="badge badge-neg">Check Failed</span>`
+        : `<span class="badge badge-mut">v${esc(APP_VERSION)}</span>`;
+
   return `<div class="page-head">
     <div>
-      <h1 class="page-title">Security, User IDs &amp; Sharing</h1>
-      <p class="page-sub">Logged in as <b class="mono">${esc(me.username)}</b> (${esc(roleLabel(me.role))}) · Cloud Sync Email: <b>${esc(me.email)}</b> · ${esc(savePillLabel())}</p>
+      <h1 class="page-title">Cloud Sync, Authorization &amp; Backup</h1>
+      <p class="page-sub">Logged in as <b class="mono">${esc(me.username)}</b> (${esc(roleLabel(me.role))}) · Cloud Email: <b>${esc(me.email)}</b> (${esc(googleRoleLabel)})</p>
     </div>
     <div class="flex">
       ${userShops.length > 1 ? `<button type="button" class="btn btn-sec btn-sm" data-action="switch-shop">Switch Shop</button>` : ''}
       <button type="button" class="btn btn-sec btn-sm" data-action="switch-user">${ICONS.cust} Switch User</button>
-      <button type="button" class="btn btn-sec btn-sm" data-action="sign-out">${ICONS.lock} Disconnect Email</button>
     </div>
   </div>
+
+  <div class="card cloud-sync-card">
+    <div class="card-hd">
+      <div>
+        <h2 class="card-title">Cloud Sync (Firebase Firestore — Multi-PC)</h2>
+        <div class="mut small" style="margin-top:2px">Automatically saves &amp; syncs Bills, Tags, Stock, Customers, Pending, Dealers, Receipts, Audit Log &amp; Settings across PCs in real time</div>
+      </div>
+      <span id="cloudSyncBadge" class="badge ${syncBadge.cls}">${esc(syncBadge.label)}</span>
+    </div>
+    ${syncErrMsg ? `<div class="alert alert-err">${ICONS.warn}<div>${esc(syncErrMsg)}</div></div>` : ''}
+    <div class="sync-grid">
+      <div class="sync-box">
+        <div class="sync-box-lbl">Google Account</div>
+        <div class="sync-box-val">${esc(me.email || '')} (${esc(googleRoleLabel)})</div>
+        <div class="sync-box-sub">User ID: <b class="mono">${esc(me.username)}</b> · ${esc(roleLabel(me.role))}</div>
+      </div>
+      <div class="sync-box">
+        <div class="sync-box-lbl">Last Synced</div>
+        <div class="sync-box-val" id="cloudLastSynced">${esc(lastSyncedFull || 'Waiting for sync…')}</div>
+        <div class="sync-box-sub">${D.bills.length} bill(s) · ${D.stock.length} stock · ${D.pending.length} dealer(s)</div>
+      </div>
+      <div class="sync-box">
+        <div class="sync-box-lbl">Cloud Database</div>
+        <div class="sync-box-val">${esc(cloudDbLabel())}</div>
+        <div class="sync-box-sub">Shop: ${esc(SET().name || 'SRI MBS CHAINS')}</div>
+      </div>
+    </div>
+    <div class="flex">
+      <button type="button" id="syncNowBtn" class="btn btn-gold" data-action="sync-now"${syncBusy ? ' disabled' : ''}>${syncBusy ? 'Syncing…' : 'Sync Now / Upload Local Data'}</button>
+      <button type="button" class="btn btn-sec" data-action="sign-out">${ICONS.lock} Sign Out</button>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-hd"><h2 class="card-title">${ICONS.dl}Backup, Restore &amp; Reset</h2>${backupAgeDays !== null ? `<span class="badge ${backupAgeDays > 7 ? 'badge-warn' : 'badge-pos'}">Last: ${backupAgeDays === 0 ? 'Today' : backupAgeDays + 'd ago'}</span>` : '<span class="badge badge-mut">Optional local copy</span>'}</div>
+      ${backupFull ? `<div class="mut small mb8">Last backup downloaded: <b>${esc(backupFull)}</b></div>` : ''}
+      ${mgr ? `<div class="mut small mb8">Your ledger is continuously saved in the cloud. Download a JSON copy anytime for extra safety. Only the Owner on the Owner Google PC can import backups or reset data.</div>
+      <div class="flex mb12">
+        <button type="button" class="btn btn-sm" data-action="export-plain">${ICONS.dl} Download JSON Backup</button>
+        ${resetMgr ? `<button type="button" class="btn btn-danger btn-sm" data-action="reset-fresh">${ICONS.trash} Clear All Data (Fresh Start)</button>` : ''}
+      </div>
+      ${resetMgr ? `<label class="fl" for="bkFile">Import JSON Backup into Cloud</label>
+      <input type="file" id="bkFile" accept=".json,.txt" data-change="restore-file">
+      <label class="fl" for="rs">Or Paste Backup JSON</label>
+      <textarea id="rs" rows="2" placeholder="Paste JSON backup here"></textarea>
+      <button type="button" class="btn btn-sec btn-sm" data-action="restore-text">${ICONS.ul} Validate &amp; Import</button>` : ''}` : `<div class="mut small">Data is automatically backed up in the cloud. JSON backup download and restore are available to Owner and Admin accounts.</div>`}
+    </div>
+
+    <div class="card">
+      <div class="card-hd"><h2 class="card-title">${ICONS.daily}App Update &amp; Version</h2>${updBadge}</div>
+      <div class="sync-box" style="margin-bottom:10px">
+        <div class="sync-box-lbl">Installed Version</div>
+        <div class="sync-box-val">v${esc(APP_VERSION)} · Updated ${esc(APP_UPDATED)}</div>
+        <div class="sync-box-sub">${updateState.checkedAt ? `Last checked: ${esc(updateState.checkedAt)}` : 'Updates publish automatically via GitHub Pages & Cloud Run.'}</div>
+      </div>
+      ${updateState.status === 'available' ? `<div class="alert alert-ok">${ICONS.check}<div>New version <b>v${esc(updateState.remoteVersion)}</b> (${esc(updateState.remoteUpdated)}) is ready. Reload to apply — your cloud data stays safe.</div></div>` : ''}
+      ${updateState.status === 'latest' && updateState.notes ? `<div class="mut small mb8">${esc(updateState.notes)}</div>` : ''}
+      <div class="flex">
+        <button type="button" class="btn btn-sm" data-action="check-update"${updateState.checking ? ' disabled' : ''}>${updateState.checking ? 'Checking…' : 'Check for Update'}</button>
+        <button type="button" class="btn ${updateState.status === 'available' ? 'btn-gold' : 'btn-sec'} btn-sm" data-action="reload-app">${updateState.status === 'available' ? 'Reload Now to Update' : 'Refresh App'}</button>
+      </div>
+    </div>
+  </div>
+
   <div class="sec-ring">
     <div class="sec-score">${score}%<span>HEALTH</span></div>
     <div class="grow">
-      <div class="bold">Two-Layer Security Active</div>
+      <div class="bold">Two-Layer Authorization Active</div>
       <div class="mut small">Authorized <b>Email IDs</b> share cloud data live between PCs. Individual <b>Owner / Admin / Staff User IDs &amp; Passwords</b> control who opens the app and what actions they can perform.</div>
     </div>
   </div>
@@ -4106,20 +4306,7 @@ function vHelp() {
     </div>
   </div>
 
-  ${mgr ? `<div class="card">
-    <div class="card-hd"><h2 class="card-title">${ICONS.dl}Backup, Restore &amp; Reset</h2>${backupAgeDays !== null ? `<span class="badge ${backupAgeDays > 7 ? 'badge-warn' : 'badge-pos'}">Last: ${backupAgeDays === 0 ? 'Today' : backupAgeDays + 'd ago'}</span>` : '<span class="badge badge-mut">Optional local copy</span>'}</div>
-    <div class="mut small mb8">Your ledger is continuously saved in the cloud. You can download a JSON copy anytime. Only the Owner can import backups or reset data.</div>
-    <div class="flex mb12">
-      <button type="button" class="btn btn-sm" data-action="export-plain">${ICONS.dl} Download JSON Backup</button>
-      ${resetMgr ? `<button type="button" class="btn btn-danger btn-sm" data-action="reset-fresh">${ICONS.trash} Clear All Data (Fresh Start)</button>` : ''}
-    </div>
-    ${resetMgr ? `<label class="fl" for="bkFile">Import JSON Backup into Cloud</label>
-    <input type="file" id="bkFile" accept=".json,.txt" data-change="restore-file">
-    <label class="fl" for="rs">Or Paste Backup JSON</label>
-    <textarea id="rs" rows="2" placeholder="Paste JSON backup here"></textarea>
-    <button type="button" class="btn btn-sec btn-sm" data-action="restore-text">${ICONS.ul} Validate &amp; Import</button>` : ''}
-  </div>
-  <div class="card wrap"><div class="card-hd"><h2 class="card-title">${ICONS.check}Self-Test &amp; Integrity Checks</h2></div><table><tbody>${T.map(([a, p]) => `<tr><td>${esc(a)}</td><td class="num"><span class="badge ${p ? 'badge-pos' : 'badge-neg'}">${p ? 'PASS' : 'FAIL'}</span></td></tr>`).join('')}</tbody></table></div>
+  ${mgr ? `<div class="card wrap"><div class="card-hd"><h2 class="card-title">${ICONS.check}Self-Test &amp; Integrity Checks</h2></div><table><tbody>${T.map(([a, p]) => `<tr><td>${esc(a)}</td><td class="num"><span class="badge ${p ? 'badge-pos' : 'badge-neg'}">${p ? 'PASS' : 'FAIL'}</span></td></tr>`).join('')}</tbody></table></div>
   <div class="card wrap">
     <div class="card-hd"><h2 class="card-title">Activity &amp; Audit Log</h2><button type="button" class="btn btn-sec btn-sm" data-action="export-audit">${ICONS.dl} Export CSV</button></div>
     <div class="chips mb8">${[['all', 'All'], ['auth', 'Auth'], ['security', 'Security'], ['bill', 'Bills'], ['receipt', 'Receipts'], ['stock', 'Stock'], ['tag', 'Tags'], ['customer', 'Customers']].map(([c, l]) => `<button type="button" class="chip${auditCat === c ? ' on' : ''}" data-action="audit-cat" data-cat="${c}">${l}</button>`).join('')}</div>
@@ -4790,6 +4977,9 @@ document.addEventListener('click', ev => {
     case 'toggle-user-active': handleToggleUserActive(btn.dataset.user); break;
     case 'del-user': handleDeleteUser(btn.dataset.user); break;
     case 'reset-fresh': confirmResetFresh(); break;
+    case 'sync-now': forceSyncNow(); break;
+    case 'check-update': checkForAppUpdate(); break;
+    case 'reload-app': window.location.reload(); break;
     case 'export-plain': exportPlainBackup(); break;
     case 'restore-text': handleBackupText(($('#rs').value || '').trim()); break;
     case 'audit-cat': auditCat = btn.dataset.cat; render(); break;
@@ -4950,6 +5140,13 @@ async function boot() {
   try {
     const res = await window.SMBSCloud.init();
     if (res && res.redirected) return;
+    if (res && res.config) {
+      cloudInfo = {
+        projectId: res.config.projectId || '',
+        firestoreDatabaseId: res.config.firestoreDatabaseId || '',
+        authDomain: res.config.authDomain || ''
+      };
+    }
     cloudReady = true;
     window.SMBSCloud.onAuth(user => {
       authLoading = false;
