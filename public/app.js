@@ -757,7 +757,7 @@ let loginFails = 0;
 let loginLockUntil = 0;
 const SESSION_KEY = 'SMBS_USER_SESSION_V1';
 const PBKDF2_ITERS = 150000;
-const APP_VERSION = '2.7.0';
+const APP_VERSION = '2.8.0';
 const APP_UPDATED = '2026-12-29';
 let cloudInfo = { projectId: '', firestoreDatabaseId: '', authDomain: '' };
 let syncState = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
@@ -4575,28 +4575,20 @@ function vHelp() {
   const backupAgeDays = D.lastBackupAt ? Math.floor((Date.now() - Date.parse(D.lastBackupAt)) / 86400e3) : null;
   const backupFull = D.lastBackupAt ? formatSyncFull(new Date(D.lastBackupAt)) : '';
   const syncBadge = syncBadgeInfo();
-  const googleRoleLabel = isGoogleOwner() ? 'Primary PC' : 'Authorized Member';
+  const googleRoleLabel = isGoogleOwner() ? 'Owner' : 'Authorized Member';
   const invited = activeShopMeta ? (activeShopMeta.invitedEmails || []) : [];
-  const shareUrl = appShareUrl();
-  const waShareHref = 'https://wa.me/?text=' + encodeURIComponent(buildInviteText(''));
   const primaryEmail = activeShopMeta ? activeShopMeta.ownerEmail : me.email;
-  const emailRows = `<div class="email-row-share">
-      <div><b class="small mono">${esc(primaryEmail)}</b> <span class="badge badge-pos">Primary Owner</span><div class="mut small">Shares central cloud database (0 KB Gmail / Drive)</div></div>
-      <div class="email-actions"><button type="button" class="btn btn-sec btn-sm" data-action="copy-email-invite" data-email="${esc(primaryEmail)}">Copy Invite</button></div>
+  const emailRows = `<div class="sbah-member-row">
+      <div class="sbah-member-name">${esc(primaryEmail)} <span class="sbah-member-lbl">· Owner</span></div>
+      <div class="sbah-member-actions"><span class="sbah-allowed">Primary Admin</span></div>
     </div>` +
     invited.map(em => {
       const lbl = emailLabels[em] || '';
-      const mailHref = `mailto:${encodeURIComponent(em)}?subject=${encodeURIComponent((SET().name || 'SRI MBS CHAINS') + ' — Shared Ledger Invite')}&body=${encodeURIComponent(buildInviteText(em))}`;
-      return `<div class="email-row-share">
-        <div>
-          <span class="small mono bold">${esc(em)}</span>
-          ${lbl ? `<span class="badge badge-admin">${esc(lbl)}</span>` : '<span class="badge badge-gold">Authorized Member</span>'}
-          <span class="badge badge-pos">Active</span>
-        </div>
-        <div class="email-actions">
-          <button type="button" class="btn btn-sec btn-sm" data-action="copy-email-invite" data-email="${esc(em)}">Copy Invite</button>
-          <a class="btn btn-sec btn-sm btn-link-sm" href="${esc(mailHref)}">Email Invite</a>
-          ${emailMgr ? `<button type="button" class="btn btn-danger btn-sm" data-action="rm-email" data-email="${esc(em)}">Remove</button>` : ''}
+      return `<div class="sbah-member-row">
+        <div class="sbah-member-name">${esc(em)}${lbl ? ` <span class="sbah-member-lbl">· ${esc(lbl)}</span>` : ''}</div>
+        <div class="sbah-member-actions">
+          <span class="sbah-allowed">Allowed</span>
+          ${emailMgr ? `<button type="button" class="btn-rm-soft" data-action="rm-email" data-email="${esc(em)}">Remove</button>` : ''}
         </div>
       </div>`;
     }).join('');
@@ -4613,7 +4605,7 @@ function vHelp() {
   return `<div class="page-head">
     <div>
       <h1 class="page-title">Cloud Sync, Authorization &amp; Backup</h1>
-      <p class="page-sub">Logged in as <b class="mono">${esc(me.username)}</b> (Admin · Full Control) · Cloud Email: <b>${esc(me.email)}</b> (${esc(googleRoleLabel)})</p>
+      <p class="page-sub">Logged in as <b class="mono">${esc(me.username)}</b> (Admin · Full Control) · Cloud Email: <b>${esc(me.email)}</b></p>
     </div>
     <div class="flex">
       ${userShops.length > 1 ? `<button type="button" class="btn btn-sec btn-sm" data-action="switch-shop">Switch Shop</button>` : ''}
@@ -4634,107 +4626,72 @@ function vHelp() {
       <div class="sync-box">
         <div class="sync-box-lbl">Google Account</div>
         <div class="sync-box-val">${esc(me.email || '')} (${esc(googleRoleLabel)})</div>
-        <div class="sync-box-sub">User ID: <b class="mono">${esc(me.username)}</b> · Admin</div>
       </div>
       <div class="sync-box">
         <div class="sync-box-lbl">Last Synced</div>
         <div class="sync-box-val" id="cloudLastSynced">${esc(lastSyncedFull || 'Waiting for sync…')}</div>
-        <div class="sync-box-sub">${D.bills.length} bill(s) · ${D.stock.length} stock · ${D.pending.length} dealer(s)</div>
       </div>
       <div class="sync-box">
         <div class="sync-box-lbl">Cloud Database</div>
         <div class="sync-box-val">${esc(cloudDbLabel())}</div>
-        <div class="sync-box-sub">Shop: ${esc(SET().name || 'SRI MBS CHAINS')}</div>
       </div>
     </div>
     <div class="flex">
       <button type="button" id="syncNowBtn" class="btn btn-gold" data-action="sync-now"${syncBusy ? ' disabled' : ''}>${syncBusy ? 'Syncing…' : 'Sync Now / Upload Local Data'}</button>
-      <button type="button" class="btn btn-sec" data-action="sign-out">${ICONS.lock} Sign Out</button>
+      <button type="button" class="btn-text-quiet" data-action="sign-out">Sign Out</button>
     </div>
 
     <div class="cloud-members-panel">
-      <div class="flex" style="justify-content:space-between;align-items:center">
-        <div>
-          <h3>Authorized Sync Emails (Other PCs / Owner / Manager Gmail IDs)</h3>
-          <div class="mut small">Add another Google email ID so that PC can sign in with its own email and sync the exact same live SRI MBS CHAINS data both ways.</div>
-        </div>
-        <span class="badge badge-gold">${invited.length + 1} / 21 Email(s)</span>
-      </div>
-      <div class="sync-box" style="margin:10px 0">
-        <div class="flex" style="justify-content:space-between;align-items:baseline">
-          <span class="sync-box-lbl" style="margin:0">Shared Cloud Storage Pool (Firebase Firestore)</span>
-          <span class="small bold">${esc(usedLabel)} / 1,024 MB (${esc(usedPctLabel)})</span>
-        </div>
-        <div class="storage-bar"><div class="storage-bar-fill ${poolBarCls}" style="width:${Math.max(0.5, usedPct).toFixed(2)}%"></div></div>
-        <div class="sync-box-sub"><b>0 KB used</b> from your personal Gmail / Google Drive! All authorized emails share this central cloud database.</div>
-      </div>
+      <h3>Authorized Sync Emails (Other PCs / Staff Gmail IDs)</h3>
+      <p class="mut small" style="margin:0 0 8px">Add another Google email ID so that PC can sign in with its own email and sync the exact same live SRI MBS CHAINS data both ways.</p>
       ${emailMgr ? `<div class="cloud-members-row">
-        <input id="invEmail" type="email" placeholder="owner@gmail.com or manager@gmail.com">
-        <input id="invLabel" type="text" maxlength="80" placeholder="Label (e.g. Owner PC, Manager PC)">
-        <button type="button" class="btn btn-sm" data-action="add-email">${ICONS.plus} Allow Email</button>
-      </div>` : `<div class="mut small mt8">Only Admin on the primary Google PC (<b>${esc(primaryEmail)}</b>) can add or remove authorized sync emails.</div>`}
+        <input id="invEmail" type="email" placeholder="staff@gmail.com">
+        <input id="invLabel" type="text" maxlength="80" placeholder="Label (e.g. Office PC)">
+        <button type="button" class="btn btn-sm" data-action="add-email">+ Allow Email</button>
+      </div>` : `<div class="mut small mb8">Only Admin on the primary Google PC (<b>${esc(primaryEmail)}</b>) can add or remove authorized sync emails.</div>`}
       <div class="email-list">${emailRows}</div>
-      <div class="share-link-box">
-        <code>${esc(shareUrl)}</code>
-        <button type="button" class="btn btn-sec btn-sm" data-action="copy-share-link">Copy Link</button>
-        <a class="btn btn-gold btn-sm btn-link-sm" href="${esc(waShareHref)}" target="_blank" rel="noopener noreferrer">WhatsApp Invite</a>
-        <button type="button" class="btn btn-sec btn-sm" data-action="share-snapshot">${ICONS.dl} Share Data Snapshot</button>
-      </div>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="card-hd">
-      <div>
-        <h2 class="card-title">${ICONS.lock}Security Code (Recovery Key) &amp; Password Recovery</h2>
-        <div class="mut small" style="margin-top:2px">16-character salted PBKDF2-SHA256 hashed Security Code (<code>XXXX-XXXX-XXXX-XXXX</code>) synced live across authorized PCs — matches SBAH24.</div>
-      </div>
-      <span class="badge ${secCodeActive ? 'badge-pos' : 'badge-warn'}">${secCodeActive ? 'Active' : 'Not Generated'}</span>
-    </div>
-    <div class="mut small mb8">Use this one-time Security Code on the Login screen (<b>Forgot Admin Password? Use Security Code</b>) if you ever forget the Admin password. The code itself is never stored in plain text.</div>
-    <div class="flex">
-      ${emailMgr ? `<button type="button" class="btn ${secCodeActive ? 'btn-sec' : 'btn-gold'} btn-sm" data-action="gen-sec-code">${ICONS.lock} ${secCodeActive ? 'Regenerate Security Code' : 'Generate Security Code'}</button>` : `<span class="mut small">Only Admin on the primary Google PC can generate or regenerate the Security Code.</span>`}
+      <p class="sync-sub-note">Shared Cloud Storage: ${esc(usedLabel)} / 1,024 MB (${esc(usedPctLabel)}) · 0 KB used from personal Gmail / Google Drive.</p>
     </div>
   </div>
 
   <div class="grid-2">
     <div class="card">
-      <div class="card-hd"><h2 class="card-title">${ICONS.dl}Backup &amp; Restore</h2>${backupAgeDays !== null ? `<span class="badge ${backupAgeDays > 7 ? 'badge-warn' : 'badge-pos'}">Last: ${backupAgeDays === 0 ? 'Today' : backupAgeDays + 'd ago'}</span>` : '<span class="badge badge-mut">SHA-256 integrity verified</span>'}</div>
-      ${backupFull ? `<div class="mut small mb8">Last backup downloaded: <b>${esc(backupFull)}</b></div>` : ''}
-      <div class="mut small mb8">Encrypted backups (<code>.mbs.enc</code>) use <b>AES-256-GCM</b> with your password so your business data stays private even if a file is shared.</div>
+      <div class="card-hd"><h2 class="card-title">Backup &amp; Restore</h2><span class="mut small">SHA-256 integrity verified</span></div>
+      <p class="mut small" style="margin:0 0 12px">Encrypted backups (<code>.mbs.enc</code>) use AES-256-GCM with your password so your business data stays private even if a file is shared or misplaced.</p>
       <div class="flex mb12">
-        <button type="button" class="btn btn-sm" data-action="export-enc">${ICONS.lock} Download Encrypted Backup</button>
-        <button type="button" class="btn btn-sec btn-sm" data-action="export-plain">${ICONS.dl} Download Standard JSON</button>
-        ${resetMgr ? `<button type="button" class="btn btn-danger btn-sm" data-action="reset-fresh">${ICONS.trash} Clear All Data</button>` : ''}
+        <button type="button" class="btn btn-sm" data-action="export-enc">Download Encrypted Backup</button>
+        <button type="button" class="btn btn-sec btn-sm" data-action="export-plain">Download Standard JSON</button>
       </div>
+      ${backupFull ? `<div class="mut small mb8">Last backup: <b>${esc(backupFull)}</b>${backupAgeDays !== null ? ` (${backupAgeDays === 0 ? 'Today' : backupAgeDays + 'd ago'})` : ''}</div>` : ''}
       ${resetMgr ? `<label class="fl" for="bkFile">Restore Backup (<code>.json</code> or <code>.mbs.enc</code>)</label>
       <input type="file" id="bkFile" accept=".json,.enc,.txt" data-change="restore-file">
-      <label class="fl" for="rs">Or Paste Backup JSON / Encrypted Text</label>
-      <textarea id="rs" rows="2" placeholder="Paste JSON or encrypted backup here"></textarea>
-      <button type="button" class="btn btn-sec btn-sm" data-action="restore-text">${ICONS.ul} Validate &amp; Import</button>` : ''}
+      <details class="quiet-more">
+        <summary>More options (Paste backup text / Clear all data)</summary>
+        <label class="fl" for="rs">Paste Backup JSON / Encrypted Text</label>
+        <textarea id="rs" rows="2" placeholder="Paste JSON or encrypted backup here"></textarea>
+        <div class="flex">
+          <button type="button" class="btn btn-sec btn-sm" data-action="restore-text">Validate &amp; Import</button>
+          <button type="button" class="btn btn-danger btn-sm" data-action="reset-fresh">${ICONS.trash} Clear All Data</button>
+        </div>
+      </details>` : ''}
     </div>
 
     <div class="card">
-      <div class="card-hd"><h2 class="card-title">${ICONS.daily}App Update &amp; Version</h2>${updBadge}</div>
-      <div class="sync-box" style="margin-bottom:10px">
-        <div class="sync-box-lbl">Installed Version</div>
-        <div class="sync-box-val">v${esc(APP_VERSION)} · Updated ${esc(APP_UPDATED)}</div>
-        <div class="sync-box-sub">${updateState.checkedAt ? `Last checked: ${esc(updateState.checkedAt)}` : 'Updates publish automatically via GitHub Pages & Cloud Run.'}</div>
+      <div class="card-hd"><h2 class="card-title">Security Code &amp; App Update</h2><span class="badge ${secCodeActive ? 'badge-pos' : 'badge-warn'}">${secCodeActive ? 'Active' : 'Not Generated'}</span></div>
+      <p class="mut small" style="margin:0 0 10px">16-character Recovery Key (<code>XXXX-XXXX-XXXX-XXXX</code>) stored as a salted hash in cloud sync. Use it on Login (<b>Forgot Admin Password? Use Security Code</b>) if you forget the Admin password.</p>
+      <div class="flex mb12">
+        ${emailMgr ? `<button type="button" class="btn ${secCodeActive ? 'btn-sec' : 'btn-gold'} btn-sm" data-action="gen-sec-code">${secCodeActive ? 'Regenerate Security Code' : 'Generate Security Code'}</button>` : `<span class="mut small">Manage Security Code on the primary Google PC.</span>`}
       </div>
-      ${updateState.status === 'available' ? `<div class="alert alert-ok">${ICONS.check}<div>New version <b>v${esc(updateState.remoteVersion)}</b> (${esc(updateState.remoteUpdated)}) is ready. Reload to apply — your cloud data stays safe.</div></div>` : ''}
-      ${updateState.status === 'latest' && updateState.notes ? `<div class="mut small mb8">${esc(updateState.notes)}</div>` : ''}
+      <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
+      <div class="flex" style="justify-content:space-between;align-items:center;margin-bottom:8px">
+        <span class="small bold">App Version · v${esc(APP_VERSION)} (${esc(APP_UPDATED)})</span>
+        ${updBadge}
+      </div>
+      ${updateState.status === 'available' ? `<div class="alert alert-ok">${ICONS.check}<div>New version <b>v${esc(updateState.remoteVersion)}</b> is ready. Reload to apply — cloud data stays safe.</div></div>` : ''}
       <div class="flex">
-        <button type="button" class="btn btn-sm" data-action="check-update"${updateState.checking ? ' disabled' : ''}>${updateState.checking ? 'Checking…' : 'Check for Update'}</button>
+        <button type="button" class="btn btn-sec btn-sm" data-action="check-update"${updateState.checking ? ' disabled' : ''}>${updateState.checking ? 'Checking…' : 'Check for Update'}</button>
         <button type="button" class="btn ${updateState.status === 'available' ? 'btn-gold' : 'btn-sec'} btn-sm" data-action="reload-app">${updateState.status === 'available' ? 'Reload Now to Update' : 'Refresh App'}</button>
       </div>
-    </div>
-  </div>
-
-  <div class="sec-ring">
-    <div class="sec-score">${score}%<span>HEALTH</span></div>
-    <div class="grow">
-      <div class="bold">Admin Full Control · Two-Layer Authorization</div>
-      <div class="mut small">Authorized <b>Email IDs</b> share cloud data live between PCs. <b>Admin</b> has full access; <b>Owner</b> sees operations, Users &amp; Activity Log; <b>Manager</b> sees operations &amp; Users; <b>Staff</b> sees counter &amp; My Password only.</div>
     </div>
   </div>
 
@@ -4742,7 +4699,7 @@ function vHelp() {
 
   <div class="grid-2">
     ${myPwCard}
-    <div class="card wrap"><div class="card-hd"><h2 class="card-title">${ICONS.check}Self-Test &amp; Integrity Checks</h2></div><table><tbody>${T.map(([a, p]) => `<tr><td>${esc(a)}</td><td class="num"><span class="badge ${p ? 'badge-pos' : 'badge-neg'}">${p ? 'PASS' : 'FAIL'}</span></td></tr>`).join('')}</tbody></table></div>
+    <div class="card wrap"><div class="card-hd"><h2 class="card-title">${ICONS.check}Security Health Checklist</h2><span class="badge badge-pos">${score}%</span></div><table><tbody>${T.map(([a, p]) => `<tr><td>${esc(a)}</td><td class="num"><span class="badge ${p ? 'badge-pos' : 'badge-neg'}">${p ? 'PASS' : 'FAIL'}</span></td></tr>`).join('')}</tbody></table></div>
   </div>
 
   ${auditCard}`;

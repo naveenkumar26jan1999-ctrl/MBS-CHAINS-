@@ -1,5 +1,5 @@
 {
-  "version": "2.7.0",
+  "version": "2.8.0",
   "updated": "2026-12-29",
-  "notes": "SBAH24-style inline Authorized Sync Emails (with Label + Allow Email), Security Code / Recovery Key (XXXX-XXXX-XXXX-XXXX) synced in cloud, Forgot Admin Password recovery, and AES-256-GCM encrypted backups (.mbs.enc)"
+  "notes": "Clean SBAH24-matched visual layout for Cloud Sync, Authorized Sync Emails (Primary Admin / Allowed / Remove), Backup & Restore, and Security Code cards"
 }
