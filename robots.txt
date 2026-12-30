@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://naveenkumar26jan1999-ctrl.github.io/smd-mbs-24/sitemap.xml

@@ -1,5 +1,5 @@
 {
-  "version": "2.16.0",
+  "version": "2.17.0",
   "updated": "2026-12-30",
-  "notes": "Add Pure Balance, Pending & Profit Reconciliation (Physical + Hand, After Paying We Owe, Yesterday vs Today Net Profit) to Stock & Daily Reports; add Holders breakdown (They Owe Us / We Owe Them) to Daily Report; add Print Holders & Pending report in Pending Accounts & Dealers"
+  "notes": "Rename GitHub Pages URL to smd-mbs-24; add SEO metadata (canonical, Open Graph, JSON-LD, robots.txt, sitemap.xml) and Chrome/Edge/mobile PWA install support (manifest, icons, network-first service worker)"
 }

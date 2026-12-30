@@ -1184,7 +1184,7 @@ let loginFails = 0;
 let loginLockUntil = 0;
 const SESSION_KEY = 'SMBS_USER_SESSION_V1';
 const PBKDF2_ITERS = 150000;
-const APP_VERSION = '2.16.0';
+const APP_VERSION = '2.17.0';
 const APP_UPDATED = '2026-12-30';
 let pendingLoginAudit = null;
 let bulkTagDraft = null;
@@ -1708,7 +1708,7 @@ function appShareUrl() {
   try {
     return `${window.location.origin}${window.location.pathname}`;
   } catch {
-    return 'https://naveenkumar26jan1999-ctrl.github.io/MBS-CHAINS-/';
+    return 'https://naveenkumar26jan1999-ctrl.github.io/smd-mbs-24/';
   }
 }
 
@@ -7201,3 +7201,13 @@ async function boot() {
 }
 
 boot();
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  let inFrame = false;
+  try { inFrame = window.self !== window.top; } catch { inFrame = true; }
+  if (!inFrame) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+    });
+  }
+}

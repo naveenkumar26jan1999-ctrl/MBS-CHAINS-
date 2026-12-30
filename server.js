@@ -38,6 +38,8 @@ const CSP = [
   "frame-src 'self' blob: https://*.firebaseapp.com https://accounts.google.com https://apis.google.com https://www.google.com",
   "child-src 'self' blob: https://*.firebaseapp.com https://accounts.google.com https://apis.google.com https://www.google.com",
   "font-src 'self' data:",
+  "manifest-src 'self'",
+  "worker-src 'self'",
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'self'"
@@ -84,6 +86,31 @@ const server = http.createServer((req, res) => {
 
   if (p === '/' || p === '/index.html') {
     sendFile(res, INDEX_PATH, 'text/html; charset=utf-8', 'no-cache');
+    return;
+  }
+
+  if (p === '/manifest.webmanifest') {
+    sendFile(res, path.join(ROOT, 'manifest.webmanifest'), 'application/manifest+json; charset=utf-8', 'no-cache');
+    return;
+  }
+
+  if (p === '/sw.js') {
+    sendFile(res, path.join(ROOT, 'sw.js'), 'application/javascript; charset=utf-8', 'no-cache');
+    return;
+  }
+
+  if (p === '/robots.txt') {
+    sendFile(res, path.join(ROOT, 'robots.txt'), 'text/plain; charset=utf-8', 'public, max-age=3600');
+    return;
+  }
+
+  if (p === '/sitemap.xml') {
+    sendFile(res, path.join(ROOT, 'sitemap.xml'), 'application/xml; charset=utf-8', 'public, max-age=3600');
+    return;
+  }
+
+  if (p === '/public/icon-192.png' || p === '/public/icon-512.png') {
+    sendFile(res, path.join(ROOT, 'public', path.basename(p)), 'image/png', 'public, max-age=86400');
     return;
   }
 
