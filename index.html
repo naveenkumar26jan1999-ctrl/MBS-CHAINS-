@@ -926,6 +926,14 @@ details.quiet-more[open] summary{margin-bottom:8px;color:var(--ink)}
 .bulk-preview-tbl{max-height:290px;overflow:auto;margin-top:10px;border:1px solid var(--line);border-radius:8px}
 .bulk-preview-tbl table{margin:0}
 .bulk-err-row td{background:var(--neg-soft)!important}
+.hp-grid{
+  display:grid;
+  grid-template-columns:minmax(145px,1fr) minmax(115px,.8fr) minmax(105px,.7fr) minmax(180px,1.6fr) auto;
+  gap:8px;align-items:end;
+}
+@media (max-width:960px){.hp-grid{grid-template-columns:1fr 1fr}}
+@media (max-width:560px){.hp-grid{grid-template-columns:1fr}}
+.hp-grid input,.hp-grid select{margin:0!important;min-height:38px}
 
 </style>
 <style id="labelPageStyle"></style>

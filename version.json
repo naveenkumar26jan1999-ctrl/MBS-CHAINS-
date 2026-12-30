@@ -1,5 +1,5 @@
 {
-  "version": "2.13.0",
-  "updated": "2026-12-29",
-  "notes": "Inline Edit row in Tags table (no scrolling to top), live Tags Search box, and Bulk Tag Create (download .xlsx format, upload .xlsx/.csv, preview, generate & auto-select for printing)"
+  "version": "2.14.0",
+  "updated": "2026-12-30",
+  "notes": "Customer Details Excel (.xlsx/.csv) export, template download & upload import; Stock Report Pure g on Added/Sold/Reddish rows & item columns; Daily Report separate Pieces, Weight & Pure lines; Hand Pure Add/Set/Reduce control in Receipts"
 }

@@ -1184,10 +1184,11 @@ let loginFails = 0;
 let loginLockUntil = 0;
 const SESSION_KEY = 'SMBS_USER_SESSION_V1';
 const PBKDF2_ITERS = 150000;
-const APP_VERSION = '2.13.0';
-const APP_UPDATED = '2026-12-29';
+const APP_VERSION = '2.14.0';
+const APP_UPDATED = '2026-12-30';
 let pendingLoginAudit = null;
 let bulkTagDraft = null;
+let bulkCustDraft = null;
 let cloudInfo = { projectId: '', firestoreDatabaseId: '', authDomain: '' };
 let syncState = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
 let syncErrMsg = '';
@@ -2778,7 +2779,7 @@ function render(keepFocusId) {
   const errBanner = storageError ? `<div class="alert alert-err" role="alert">${ICONS.warn}<div><b>Sync warning:</b> ${esc(storageError)}</div></div>` : '';
   main.innerHTML = errBanner + (VIEWS[tab] || vBill)();
   if (tab === 'bill') calc();
-  if (tab === 'rec') updateCashPreview();
+  if (tab === 'rec') { updateCashPreview(); updateHandPurePreview(); }
   if (tab === 'tags') { updateLabelCssVars(); drawBarcodes(); }
   if (activeId) {
     const el = document.getElementById(activeId);
@@ -3244,9 +3245,57 @@ function vCust() {
     <td class="num ${cls(x.bal)}">${f3(x.bal)}</td>
     <td class="num"><button type="button" class="btn btn-sec btn-sm" data-action="pick-cust-ed" data-idx="${i}">Edit</button></td>
   </tr>`).join('');
+  let bulkCustHtml = '';
+  if (bulkCustDraft && Array.isArray(bulkCustDraft.rows)) {
+    const updOn = !!bulkCustDraft.updateExisting;
+    const newRows = bulkCustDraft.rows.filter(r => !r.err && !r.matchIdx && r.matchIdx !== 0);
+    const updRows = bulkCustDraft.rows.filter(r => !r.err && r.matchIdx != null);
+    const errCount = bulkCustDraft.rows.filter(r => !!r.err).length;
+    const readyCount = newRows.length + (updOn ? updRows.length : 0);
+    const pRows = bulkCustDraft.rows.slice(0, 120).map(r => {
+      const isUpd = !r.err && r.matchIdx != null;
+      const statusBadge = r.err
+        ? `<span class="badge badge-neg">${esc(r.err)}</span>`
+        : isUpd
+          ? (updOn ? '<span class="badge badge-gold">Update</span>' : '<span class="badge badge-mut">Exists (skip)</span>')
+          : '<span class="badge badge-pos">New</span>';
+      return `<tr class="${r.err ? 'bulk-err-row' : ''}">
+        <td class="mut small">${r.rowNo}</td>
+        <td class="mono bold">${esc(r.code || '—')}</td>
+        <td>${esc(r.name || '—')}</td>
+        <td>${esc(r.city || '—')}</td>
+        <td class="mono small">${esc(r.phone || '—')}</td>
+        <td class="num">${r.err ? esc(r.rawBal ?? '') : (isUpd ? '<span class="mut small">keep live</span>' : (r.hasBal ? f3(r.bal) : '0.000'))}</td>
+        <td>${statusBadge}</td>
+      </tr>`;
+    }).join('');
+    bulkCustHtml = `<div class="mt12">
+      <div class="flex" style="justify-content:space-between;flex-wrap:wrap;gap:8px;align-items:center">
+        <div class="flex" style="flex-wrap:wrap;gap:6px;align-items:center">
+          <span class="badge badge-pos">${newRows.length} new</span>
+          ${updRows.length ? `<span class="badge ${updOn ? 'badge-gold' : 'badge-mut'}">${updRows.length} existing${updOn ? ' (update)' : ' (skip)'}</span>` : ''}
+          ${errCount ? `<span class="badge badge-neg">${errCount} error(s)</span>` : ''}
+          <span class="small mut">${esc(bulkCustDraft.filename)}</span>
+        </div>
+        <div class="flex" style="flex-wrap:wrap;gap:8px;align-items:center">
+          ${updRows.length ? `<label class="check-row" style="margin:0"><input type="checkbox" data-change="toggle-bulk-cust-upd"${updOn ? ' checked' : ''}> Update existing (keeps pending g safe)</label>` : ''}
+          <button type="button" class="btn btn-sec btn-sm" data-action="clear-bulk-cust">Cancel</button>
+          <button type="button" class="btn btn-sm" data-action="commit-bulk-cust"${readyCount ? '' : ' disabled'}>${ICONS.check} Import ${readyCount} Customer(s)</button>
+        </div>
+      </div>
+      <div class="bulk-preview-tbl"><table>
+        <thead><tr><th>Row</th><th>Code</th><th>Name</th><th>City</th><th>Phone</th><th class="num">Pending g</th><th>Status</th></tr></thead>
+        <tbody>${pRows || '<tr><td colspan="7" class="mut">No data rows found in file.</td></tr>'}</tbody>
+      </table></div>
+      ${bulkCustDraft.rows.length > 120 ? `<div class="mut small mt4">Showing first 120 of ${bulkCustDraft.rows.length} rows in preview; all ${readyCount} valid rows will be imported.</div>` : ''}
+    </div>`;
+  }
   return `<div class="page-head">
     <div><h1 class="page-title">Customers</h1><p class="page-sub">${D.customers.length} total accounts · Click a code to create a bill</p></div>
-    <button type="button" class="btn btn-sec btn-sm" data-action="export-cust">${ICONS.dl} Export CSV</button>
+    <div class="flex" style="flex-wrap:wrap;gap:6px">
+      <button type="button" class="btn btn-gold btn-sm" data-action="export-cust-xlsx">${ICONS.dl} Export Excel (.xlsx)</button>
+      <button type="button" class="btn btn-sec btn-sm" data-action="export-cust">${ICONS.dl} Export CSV</button>
+    </div>
   </div>
   <div class="grid-2">
     <div class="card">
@@ -3261,11 +3310,23 @@ function vCust() {
       </div>
     </div>
     ${canManageData() ? `<div class="card">
-      <div class="card-hd"><h2 class="card-title">${ICONS.ul}Bulk Import Rows</h2></div>
-      <div class="mut mb8">Format: <span class="mono">code | name | address | city | phone</span> (or tab-separated), one per line. Max ${MAX_IMPORT_ROWS} rows per batch.</div>
-      <textarea id="imp" rows="5" placeholder="MBS | SRI VENKATESWARA JEWELLERY PALACE ( MBS ) | BANGOLUR ROAD | KRISHNAGIRI | 8124677109"></textarea>
-      <button type="button" class="btn btn-sec" data-action="imp-cust">${ICONS.ul} Import Customers</button>
-    </div>` : `<div class="card"><div class="card-hd"><h2 class="card-title">${ICONS.cust}Staff Access</h2></div><div class="mut">You can view, add, and edit customer details. Deleting customers and bulk import require Owner or Admin access.</div></div>`}
+      <div class="card-hd">
+        <div>
+          <h2 class="card-title">${ICONS.ul}Import Customers (Excel / CSV)</h2>
+          <div class="mut small" style="margin-top:2px">1. Download Format or Export Excel → 2. Fill / Edit → 3. Upload to import all</div>
+        </div>
+      </div>
+      <div class="bulk-tag-bar mb8">
+        <button type="button" class="btn btn-sec btn-sm" data-action="dl-cust-tpl">${ICONS.dl} Download Format (.xlsx)</button>
+        <label class="btn btn-gold btn-sm file-btn-wrap">${ICONS.ul} Upload Excel / CSV<input type="file" id="bulkCustFile" accept=".xlsx,.csv,.txt,.tsv" data-change="upload-bulk-cust"></label>
+      </div>
+      <div class="mut small">Columns: <b>Code</b> | <b>Name</b> | <b>Address</b> | <b>City</b> | <b>Pin</b> | <b>Phone</b> | <b>Pending g</b> (optional). Max ${MAX_IMPORT_ROWS} rows per upload. Existing customers keep their live pending gold balance safe when updated.</div>
+      ${bulkCustHtml}
+      <details class="quiet-more"><summary>Or paste text rows (code | name | address | city | phone)</summary>
+        <textarea id="imp" rows="4" placeholder="MBS | SRI VENKATESWARA JEWELLERY PALACE ( MBS ) | BANGOLUR ROAD | KRISHNAGIRI | 8124677109"></textarea>
+        <button type="button" class="btn btn-sec btn-sm" data-action="imp-cust">${ICONS.ul} Import Text Rows</button>
+      </details>
+    </div>` : `<div class="card"><div class="card-hd"><h2 class="card-title">${ICONS.cust}Staff Access</h2></div><div class="mut">You can view, add, and edit customer details. Deleting customers and bulk import require Manager, Owner, or Admin access.</div></div>`}
   </div>
   <div class="card"><div class="filter-bar"><input id="qq" placeholder="Search code, name, city, or phone…" value="${esc(q)}" data-input="search">${sortSelectHTML('cust', [['new','New → Old'],['old','Old → New'],['bal-lo','Pending: Low → High'],['bal-hi','Pending: High → Low'],['az','Name: A → Z']])}</div></div>
   <div class="card wrap"><table>
@@ -3333,6 +3394,181 @@ function impCust() {
   toast(`${added} added${skipped ? `, ${skipped} skipped` : ''}.`, 'ok');
   render();
 }
+function custSheetSpec() {
+  return {
+    headers: ['Code', 'Name', 'Address', 'City', 'Pin', 'Phone', 'Pending g'],
+    colWidths: [14, 30, 30, 16, 10, 16, 13],
+    colStyles: [5, 5, 5, 5, 5, 5, 3]
+  };
+}
+function downloadCustTemplate() {
+  const sp = custSheetSpec();
+  exportXLSX('SRI_MBS_CHAINS_customer_format.xlsx', 'Customers', sp.headers, [], sp.colWidths, sp.colStyles, 100);
+}
+function exportCustExcel() {
+  if (!D.customers.length) return toast('No customers to export.', 'info');
+  const sp = custSheetSpec();
+  const rows = D.customers.map(c => [
+    String(c.code || ''),
+    String(c.name || ''),
+    String(c.addr || ''),
+    String(c.city || ''),
+    String(c.pin || ''),
+    String(c.phone || ''),
+    round3(n(c.bal))
+  ]);
+  exportXLSX(`SRI_MBS_customers_${today()}.xlsx`, 'Customers', sp.headers, rows, sp.colWidths, sp.colStyles);
+}
+function prepareBulkCustRows(rawRows) {
+  const nonEmpty = (rawRows || []).filter(r => Array.isArray(r) && r.some(v => String(v ?? '').trim() !== ''));
+  if (!nonEmpty.length) return [];
+  const first = nonEmpty[0].map(v => String(v ?? '').trim());
+  const looksHeader = first.some(h => /\bcode\b|\bid\b|name|customer|party|shop|addr|street|city|town|\bpin\b|phone|mobile|mob|tel|pend|bal/i.test(h));
+  const map = { code: 0, name: 1, addr: 2, city: 3, pin: 4, phone: 5, bal: 6 };
+  let startIdx = 0;
+  if (looksHeader) {
+    startIdx = 1;
+    const found = {};
+    first.forEach((h, i) => {
+      if (found.code == null && /\bcode\b|\bid\b|acct/i.test(h)) found.code = i;
+      else if (found.phone == null && /phone|mobile|mob|tel|contact/i.test(h)) found.phone = i;
+      else if (found.pin == null && /\bpin\b|zip|postal/i.test(h)) found.pin = i;
+      else if (found.addr == null && /addr|street/i.test(h)) found.addr = i;
+      else if (found.city == null && /city|town|place/i.test(h)) found.city = i;
+      else if (found.bal == null && /pend|bal|opening|\bgms?\b|pure/i.test(h)) found.bal = i;
+      else if (found.name == null && /name|customer|party|shop/i.test(h)) found.name = i;
+    });
+    if (Object.keys(found).length >= 2) {
+      map.code = found.code != null ? found.code : -1;
+      map.name = found.name != null ? found.name : -1;
+      map.addr = found.addr != null ? found.addr : -1;
+      map.city = found.city != null ? found.city : -1;
+      map.pin = found.pin != null ? found.pin : -1;
+      map.phone = found.phone != null ? found.phone : -1;
+      map.bal = found.bal != null ? found.bal : -1;
+    }
+  }
+  const byCode = new Map();
+  const byCodeName = new Map();
+  D.customers.forEach((c, idx) => {
+    const ck = String(c.code || '').trim().toLowerCase();
+    const nk = String(c.name || '').trim().toLowerCase();
+    if (ck) {
+      if (!byCode.has(ck)) byCode.set(ck, []);
+      byCode.get(ck).push(idx);
+      byCodeName.set(`${ck}|${nk}`, idx);
+    }
+  });
+  const seenKeys = new Set();
+  const out = [];
+  for (let i = startIdx; i < nonEmpty.length && out.length < MAX_IMPORT_ROWS; i++) {
+    const r = nonEmpty[i];
+    const rowNo = i + 1;
+    const get = ci => (ci >= 0 && ci < r.length ? String(r[ci] ?? '').trim().replace(/^'(?=[=+\-@])/, '') : '');
+    const rawCode = get(map.code);
+    const rawName = get(map.name);
+    const rawAddr = get(map.addr);
+    const rawCity = get(map.city);
+    const rawPin = get(map.pin).replace(/\.0+$/, '');
+    const rawPhone = get(map.phone).replace(/\.0+$/, '');
+    const rawBal = get(map.bal);
+    if (!rawCode && !rawName && !rawAddr && !rawCity && !rawPhone && !rawBal) continue;
+    const code = clean(rawCode, 32);
+    const name = clean(rawName, 80);
+    const addr = clean(rawAddr, 120);
+    const city = clean(rawCity, 60);
+    const pin = clean(rawPin, 16);
+    const phone = clean(rawPhone, 15);
+    const hasBal = rawBal !== '';
+    const balNum = hasBal ? parseBulkNum(rawBal) : 0;
+    const errs = [];
+    if (!code) errs.push('Code missing');
+    if (!name) errs.push('Name missing');
+    if (!phoneOk(phone)) errs.push('Invalid phone (6–15 digits)');
+    if (hasBal && (!Number.isFinite(balNum) || Math.abs(balNum) > 10000000)) errs.push('Invalid Pending g');
+    const ck = code.toLowerCase();
+    const nk = name.toLowerCase();
+    const fkey = `${ck}|${nk}`;
+    if (code && name) {
+      if (seenKeys.has(fkey)) errs.push('Duplicate in file');
+      seenKeys.add(fkey);
+    }
+    let matchIdx = null;
+    if (!errs.length && ck) {
+      if (byCodeName.has(fkey)) matchIdx = byCodeName.get(fkey);
+      else if (byCode.has(ck) && byCode.get(ck).length === 1) matchIdx = byCode.get(ck)[0];
+    }
+    out.push({
+      rowNo, code, name, addr, city, pin, phone,
+      bal: hasBal && Number.isFinite(balNum) ? round3(balNum) : 0,
+      hasBal, rawBal, matchIdx,
+      err: errs.join('; ')
+    });
+  }
+  return out;
+}
+async function handleBulkCustFile(inputEl) {
+  if (requireManager('Only Admin, Owner, or Manager can import customers from Excel / CSV.')) { if (inputEl) inputEl.value = ''; return; }
+  const f = inputEl && inputEl.files && inputEl.files[0];
+  if (!f) return;
+  if (inputEl) inputEl.value = '';
+  if (f.size > MAX_BACKUP_BYTES) return toast('File exceeds 5 MB limit.', 'err');
+  try {
+    let rawRows;
+    if (/\.xlsx$/i.test(f.name || '')) {
+      rawRows = await parseXLSXRows(await f.arrayBuffer());
+    } else if (/\.(csv|txt|tsv)$/i.test(f.name || '')) {
+      rawRows = parseCSVRows(await f.text());
+    } else {
+      return toast('Upload an Excel (.xlsx) or CSV (.csv) file.', 'err');
+    }
+    const rows = prepareBulkCustRows(rawRows);
+    if (!rows.length) return toast('No customer rows found. Fill rows below the header and upload again.', 'err');
+    bulkCustDraft = { filename: clean(f.name, 80), rows, updateExisting: true };
+    const newCount = rows.filter(r => !r.err && r.matchIdx == null).length;
+    const updCount = rows.filter(r => !r.err && r.matchIdx != null).length;
+    const errCount = rows.filter(r => !!r.err).length;
+    toast(`Loaded ${newCount} new` + (updCount ? `, ${updCount} existing` : '') + (errCount ? `, ${errCount} error(s)` : '') + '. Click Import to save.', errCount ? 'info' : 'ok');
+    render();
+  } catch (err) {
+    console.error('Bulk customer upload error:', err);
+    toast('Could not read file: ' + ((err && err.message) || err), 'err');
+  }
+}
+function commitBulkCusts() {
+  if (requireManager('Only Admin, Owner, or Manager can bulk import customers.')) return;
+  if (!bulkCustDraft || !Array.isArray(bulkCustDraft.rows)) return;
+  const updOn = !!bulkCustDraft.updateExisting;
+  const baseTs = Date.now();
+  let added = 0, updated = 0, skipped = 0;
+  for (let i = 0; i < bulkCustDraft.rows.length; i++) {
+    const r = bulkCustDraft.rows[i];
+    if (r.err) { skipped++; continue; }
+    if (r.matchIdx != null) {
+      if (!updOn || !D.customers[r.matchIdx]) { skipped++; continue; }
+      const c = D.customers[r.matchIdx];
+      c.code = r.code;
+      c.name = r.name;
+      c.addr = r.addr;
+      c.city = r.city;
+      c.pin = r.pin;
+      c.phone = r.phone;
+      c._ts = baseTs + i;
+      updated++;
+    } else {
+      D.customers.unshift({
+        code: r.code, name: r.name, addr: r.addr, city: r.city,
+        pin: r.pin, phone: r.phone, bal: r.bal, yb: r.bal, _ts: baseTs + i
+      });
+      added++;
+    }
+  }
+  const fn = bulkCustDraft.filename || 'file';
+  bulkCustDraft = null;
+  audit(`Bulk imported customers (${fn}): ${added} added, ${updated} updated, ${skipped} skipped`, 'customer');
+  toast(`Customers imported: ${added} added` + (updated ? `, ${updated} updated` : '') + (skipped ? `, ${skipped} skipped` : '') + '.', 'ok');
+  render();
+}
 
 /* ---------- Pending Accounts ---------- */
 function vPend() {
@@ -3388,7 +3624,7 @@ function vPend() {
     <div class="kpi pos-top"><div class="kpi-label">They Owe Us</div><div class="kpi-val pos">${f3(theyNow)} g</div><div class="kpi-sub">Yesterday ${f3(theyY)} g</div></div>
     <div class="kpi neg-top"><div class="kpi-label">We Owe Them</div><div class="kpi-val neg">${f3(weNow)} g</div><div class="kpi-sub">Yesterday ${f3(weY)} g</div></div>
     <div class="kpi gold"><div class="kpi-label">Net Pending</div><div class="kpi-val ${cls(theyNow - weNow)}">${f3(theyNow - weNow)} g</div><div class="kpi-sub">They minus we</div></div>
-    <div class="kpi"><div class="kpi-label">Hand Pure in Shop</div><div class="kpi-val">${f3(D.hand || 0)} g</div><div class="kpi-sub">Available for return</div></div>
+    <div class="kpi"><div class="kpi-label">Hand Pure in Shop</div><div class="kpi-val">${f3(D.hand || 0)} g</div><div class="kpi-sub">Available for return · <button type="button" class="table-link small" data-action="go" data-tab="rec">Add / Adjust</button></div></div>
   </div>
   <div class="grid-2">
     <div class="card card-gold">
@@ -3731,6 +3967,23 @@ function vRec() {
       </div>
     </div>
   </div>
+  <div class="card card-gold">
+    <div class="card-hd">
+      <div>
+        <h2 class="card-title">${ICONS.tags}Hand Pure in Shop (Add / Set / Reduce)</h2>
+        <div class="mut small" style="margin-top:2px">Add your opening / physical hand pure gold (at 100% pure or any touch %) or adjust the balance anytime.</div>
+      </div>
+      <span class="badge badge-gold">Current: ${f3(D.hand || 0)} g</span>
+    </div>
+    ${canManageData() ? `<div class="hp-grid">
+      <div><label class="fl" for="hpMode">Action</label><select id="hpMode" data-change="hp-preview"><option value="add">Add (+)</option><option value="set">Set Exact Balance (=)</option><option value="sub">Reduce (−)</option></select></div>
+      <div><label class="fl" for="hpGms">Grams</label><input id="hpGms" type="number" min="0" step="0.001" placeholder="0.000" data-input="hp-preview"></div>
+      <div><label class="fl" for="hpTouch">Touch %</label><input id="hpTouch" type="number" min="0.01" max="100" step="0.01" value="100" data-input="hp-preview"></div>
+      <div><label class="fl" for="hpNote">Note (optional)</label><input id="hpNote" maxlength="120" placeholder="e.g. Opening hand pure / Bar weigh"></div>
+      <div class="inline-tag-actions"><button type="button" class="btn" data-action="hp-adjust">${ICONS.check} Save Hand Pure</button></div>
+    </div>
+    <div id="hpPreview" class="alert alert-ok mt8 hidden"></div>` : `<div class="mut small">Manual Hand Pure adjustments require Manager, Owner, or Admin access. Staff entries via Metal Received &amp; Return update Hand Pure automatically.</div>`}
+  </div>
   ${(MR || R) ? `<div class="grid-2">${recCard}${rcpt}</div>` : ''}
   <div class="card wrap"><div class="card-hd"><h2 class="card-title">Refiner Bookings (Katcha &amp; Cash)</h2></div><table>
     <thead><tr><th>Date</th><th>Bill</th><th>Holder</th><th>Type</th><th class="num">Katcha g</th><th class="num">Cash ₹</th><th class="num">Pure booked g</th></tr></thead>
@@ -3828,6 +4081,61 @@ function retMetal(printAfter = false) {
   render();
   if (printAfter) openMetalVoucher(voucher);
 }
+function updateHandPurePreview() {
+  const box = $('#hpPreview');
+  if (!box) return;
+  const mode = ($('#hpMode') ? $('#hpMode').value : 'add');
+  const rawG = $('#hpGms') ? $('#hpGms').value.trim() : '';
+  const gw = n(rawG);
+  const t = n($('#hpTouch') ? $('#hpTouch').value : 100);
+  if (rawG === '' || !(t > 0 && t <= 100) || (mode !== 'set' ? !(gw > 0) : !(gw >= 0))) {
+    box.classList.add('hidden');
+    return;
+  }
+  const pure = round3(pureOf(gw, t));
+  const cur = round3(n(D.hand));
+  const next = mode === 'add' ? round3(cur + pure) : mode === 'sub' ? round3(cur - pure) : pure;
+  const errLow = next < -1e-6;
+  box.className = 'alert mt8 ' + (errLow ? 'alert-err' : 'alert-ok');
+  box.textContent = errLow
+    ? `Cannot reduce ${f3(pure)} g — only ${f3(cur)} g hand pure available.`
+    : `Pure weight: ${f3(pure)} g (${f3(gw)} g @ ${t}%) · Hand pure: ${f3(cur)} g → ${f3(Math.max(0, next))} g`;
+}
+function adjustHandPure() {
+  if (requireManager('Only Admin, Owner, or Manager can adjust Hand Pure manually.')) return;
+  const mode = ($('#hpMode') ? $('#hpMode').value : 'add');
+  const rawG = $('#hpGms') ? $('#hpGms').value.trim() : '';
+  const gw = n(rawG);
+  const t = n($('#hpTouch') ? $('#hpTouch').value : 100);
+  const note = clean($('#hpNote') ? $('#hpNote').value : '', 120);
+  if (rawG === '' || !(t > 0 && t <= 100) || (mode !== 'set' ? !(gw > 0) : !(gw >= 0))) {
+    return toast(mode === 'set' ? 'Enter non-negative grams (≥0) and touch between 0 and 100%.' : 'Enter positive grams (>0) and touch between 0 and 100%.', 'err');
+  }
+  const pure = round3(pureOf(gw, t));
+  const prev = round3(n(D.hand));
+  let next = prev;
+  let label = '';
+  if (mode === 'add') {
+    next = round3(prev + pure);
+    label = `Hand pure +${f3(pure)} g`;
+  } else if (mode === 'sub') {
+    if (pure > prev + 1e-6) return toast('Hand pure is not enough to reduce that amount.', 'err');
+    next = round3(Math.max(0, prev - pure));
+    label = `Hand pure −${f3(pure)} g`;
+  } else {
+    next = pure;
+    label = `Hand pure set ${f3(pure)} g`;
+  }
+  if (next > 1000000) return toast('Hand pure exceeds maximum allowed limit (1,000,000 g).', 'err');
+  const delta = round3(next - prev);
+  D.hand = next;
+  const extra = Math.abs(t - 100) > 1e-6 ? `${f3(gw)}g @${t}%` : '';
+  const detail = [note, extra].filter(Boolean).join(' · ');
+  D.rec.unshift([today(), 'Shop (Hand Pure)', label, delta, detail, slugId('r', 'hp'), nextSeq()]);
+  audit(`Adjusted hand pure (${mode}): ${f3(prev)}→${f3(next)}g${detail ? ' (' + detail + ')' : ''}`, 'receipt');
+  toast(`Hand pure updated: ${f3(prev)} → ${f3(next)} g.`, 'ok');
+  render();
+}
 
 /* ---------- Stock ---------- */
 function buildBillTagMap(targetDate) {
@@ -3851,7 +4159,7 @@ function stockSnapStats(targetDate) {
   const hasManual = D.asOf === d && D.stock.some(x => n(x.fq) > 0 || n(x.h) > 0);
   const billMap = hasManual ? null : buildBillTagMap(d);
   const perItem = new Map();
-  const tot = { yPcs: 0, yWt: 0, yPure: 0, aPcs: 0, aWt: 0, aPure: 0, sPcs: 0, sWt: 0, sPure: 0, xPcs: 0, xWt: 0, tPcs: 0, tWt: 0, tPure: 0 };
+  const tot = { yPcs: 0, yWt: 0, yPure: 0, aPcs: 0, aWt: 0, aPure: 0, sPcs: 0, sWt: 0, sPure: 0, xPcs: 0, xWt: 0, xPure: 0, tPcs: 0, tWt: 0, tPure: 0 };
   (D.stock || []).forEach(s => {
     const j = n(s.j);
     let yPcs = 0, yWt = 0, aPcs = 0, aWt = 0, sPcs = 0, sWt = 0, xPcs = 0, xWt = 0, tPcs = 0, tWt = 0;
@@ -3884,12 +4192,12 @@ function stockSnapStats(targetDate) {
         tWt = Math.max(0, round3(bw(s) + bm.afterWt));
       }
     }
-    const yPure = yWt * j, aPure = aWt * j, sPure = sWt * j, tPure = tWt * j;
-    perItem.set(s, { yPcs, yWt, yPure, aPcs, aWt, aPure, sPcs, sWt, sPure, xPcs, xWt, tPcs, tWt, tPure });
+    const yPure = yWt * j, aPure = aWt * j, sPure = sWt * j, xPure = xWt * j, tPure = tWt * j;
+    perItem.set(s, { yPcs, yWt, yPure, aPcs, aWt, aPure, sPcs, sWt, sPure, xPcs, xWt, xPure, tPcs, tWt, tPure });
     tot.yPcs += yPcs; tot.yWt += yWt; tot.yPure += yPure;
     tot.aPcs += aPcs; tot.aWt += aWt; tot.aPure += aPure;
     tot.sPcs += sPcs; tot.sWt += sWt; tot.sPure += sPure;
-    tot.xPcs += xPcs; tot.xWt += xWt;
+    tot.xPcs += xPcs; tot.xWt += xWt; tot.xPure += xPure;
     tot.tPcs += tPcs; tot.tWt += tWt; tot.tPure += tPure;
   });
   return { date: d, mode: hasManual ? 'closed' : 'auto', perItem, tot };
@@ -4078,10 +4386,11 @@ function groupsOf(targetDate) {
     const b = snap.perItem.get(s);
     if (!b || (!b.yPcs && !b.yWt && !b.aPcs && !b.aWt && !b.sPcs && !b.sWt && !b.xPcs && !b.xWt && !b.tPcs && !b.tWt)) return;
     const k = (s.desc || '').trim().toUpperCase() || '(NO NAME)';
-    const g = G[k] || (G[k] = { name: s.desc || '(no name)', yq: 0, yg: 0, yp: 0, aq: 0, aw: 0, sq: 0, sw: 0, xq: 0, xw: 0, tq: 0, tg: 0, tp: 0 });
+    const g = G[k] || (G[k] = { name: s.desc || '(no name)', yq: 0, yg: 0, yp: 0, aq: 0, aw: 0, ap: 0, sq: 0, sw: 0, sp: 0, xq: 0, xw: 0, xp: 0, tq: 0, tg: 0, tp: 0 });
     g.yq += b.yPcs; g.yg += b.yWt; g.yp += b.yPure;
-    g.aq += b.aPcs; g.aw += b.aWt; g.sq += b.sPcs; g.sw += b.sWt;
-    g.xq += b.xPcs; g.xw += b.xWt;
+    g.aq += b.aPcs; g.aw += b.aWt; g.ap += b.aPure;
+    g.sq += b.sPcs; g.sw += b.sWt; g.sp += b.sPure;
+    g.xq += b.xPcs; g.xw += b.xWt; g.xp += b.xPure;
     g.tq += b.tPcs; g.tg += b.tWt; g.tp += b.tPure;
   });
   return Object.values(G);
@@ -4167,15 +4476,15 @@ function vSRep() {
   else {
     const T = dd.groups;
     const yq = sumG(T, 'yq'), yg = sumG(T, 'yg'), yp = sumG(T, 'yp');
-    const aq = sumG(T, 'aq'), aw = sumG(T, 'aw');
-    const sq = sumG(T, 'sq'), sw = sumG(T, 'sw');
-    const xq = sumG(T, 'xq'), xw = sumG(T, 'xw');
+    const aq = sumG(T, 'aq'), aw = sumG(T, 'aw'), ap = sumG(T, 'ap');
+    const sq = sumG(T, 'sq'), sw = sumG(T, 'sw'), sp = sumG(T, 'sp');
+    const xq = sumG(T, 'xq'), xw = sumG(T, 'xw'), xp = sumG(T, 'xp');
     const tq = sumG(T, 'tq'), tg = sumG(T, 'tg'), tp = sumG(T, 'tp');
     const rows = T.filter(g => hit(g.name)).sort((a, b) => a.name.localeCompare(b.name)).map(g => `<tr>
       <td class="bold">${esc(g.name)}</td><td class="num">${g.yq}</td><td class="num">${f3(g.yg)}</td><td class="num">${f3(g.yp)}</td>
-      <td class="num pos">${g.aq || ''}</td><td class="num pos">${g.aw ? f3(g.aw) : ''}</td>
-      <td class="num neg">${g.sq || ''}</td><td class="num neg">${g.sw ? f3(g.sw) : ''}</td>
-      <td class="num">${g.xq || ''}</td><td class="num">${g.xw ? f3(g.xw) : ''}</td>
+      <td class="num pos">${g.aq || ''}</td><td class="num pos">${g.aw ? f3(g.aw) : ''}</td><td class="num pos">${g.ap ? f3(g.ap) : ''}</td>
+      <td class="num neg">${g.sq || ''}</td><td class="num neg">${g.sw ? f3(g.sw) : ''}</td><td class="num neg">${g.sp ? f3(g.sp) : ''}</td>
+      <td class="num">${g.xq || ''}</td><td class="num">${g.xw ? f3(g.xw) : ''}</td><td class="num">${g.xp ? f3(g.xp) : ''}</td>
       <td class="num bold">${g.tq}</td><td class="num bold">${f3(g.tg)}</td><td class="num">${f3(g.tp)}</td>
     </tr>`).join('');
     body = `<div class="kpi-grid">
@@ -4184,22 +4493,22 @@ function vSRep() {
       <div class="kpi"><div class="kpi-label">Yesterday Weight</div><div class="kpi-val">${f3(yg)} g</div><div class="kpi-sub">Opening weight</div></div>
       <div class="kpi gold"><div class="kpi-label">Today Weight</div><div class="kpi-val">${f3(tg)} g</div><div class="kpi-sub">+${f3(aw)} g added</div></div>
       <div class="kpi"><div class="kpi-label">Yesterday Pure</div><div class="kpi-val">${f3(yp)} g</div><div class="kpi-sub">Opening pure</div></div>
-      <div class="kpi pos-top"><div class="kpi-label">Today Pure</div><div class="kpi-val pos">${f3(tp)} g</div><div class="kpi-sub">Closing pure</div></div>
+      <div class="kpi pos-top"><div class="kpi-label">Today Pure</div><div class="kpi-val pos">${f3(tp)} g</div><div class="kpi-sub">+${f3(ap)} g added${sp ? ` · −${f3(sp)} g sold` : ''}</div></div>
     </div>
     <div class="card"><div class="card-hd"><h2 class="card-title">Stock Summary · ${esc(d)}${dd.mode === 'auto' ? ' (Auto by entry date)' : dd.live ? ' (Open Day)' : ' (Closed Day)'}</h2></div><table>
       <thead><tr><th>Stage</th><th class="num">Pcs</th><th class="num">Weight g</th><th class="num">Pure g</th></tr></thead>
       <tbody>
         <tr><td>Yesterday (opening)</td><td class="num">${yq}</td><td class="num">${f3(yg)}</td><td class="num">${f3(yp)}</td></tr>
-        <tr><td>Added</td><td class="num pos">${aq}</td><td class="num pos">${f3(aw)}</td><td></td></tr>
-        <tr><td>Sold</td><td class="num neg">${sq}</td><td class="num neg">${f3(sw)}</td><td></td></tr>
-        <tr><td>Reddish</td><td class="num">${xq}</td><td class="num">${f3(xw)}</td><td></td></tr>
+        <tr><td>Added</td><td class="num pos">${aq}</td><td class="num pos">${f3(aw)}</td><td class="num pos">${f3(ap)}</td></tr>
+        <tr><td>Sold</td><td class="num neg">${sq}</td><td class="num neg">${f3(sw)}</td><td class="num neg">${f3(sp)}</td></tr>
+        <tr><td>Reddish</td><td class="num">${xq}</td><td class="num">${f3(xw)}</td><td class="num">${f3(xp)}</td></tr>
         <tr class="sum-row"><th>Today (closing)</th><th class="num">${tq}</th><th class="num">${f3(tg)}</th><th class="num">${f3(tp)}</th></tr>
         ${dd.pendY !== undefined ? `<tr><td>Pending holders: opening</td><td></td><td></td><td class="num">${f3(dd.pendY)}</td></tr><tr><td>Pending holders: closing</td><td></td><td></td><td class="num">${f3(dd.pendT)}</td></tr>` : ''}
       </tbody>
     </table></div>
     <div class="card wrap"><div class="card-hd"><h2 class="card-title">Grouped by Item Name</h2></div><table>
-      <thead><tr><th>Item</th><th class="num">Yest p</th><th class="num">Yest g</th><th class="num">Yest pure</th><th class="num">Add p</th><th class="num">Add g</th><th class="num">Sold p</th><th class="num">Sold g</th><th class="num">Red p</th><th class="num">Red g</th><th class="num">Today p</th><th class="num">Today g</th><th class="num">Today pure</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="13" class="mut">No items.</td></tr>'}</tbody>
+      <thead><tr><th>Item</th><th class="num">Yest p</th><th class="num">Yest g</th><th class="num">Yest pure</th><th class="num">Add p</th><th class="num">Add g</th><th class="num">Add pure</th><th class="num">Sold p</th><th class="num">Sold g</th><th class="num">Sold pure</th><th class="num">Red p</th><th class="num">Red g</th><th class="num">Red pure</th><th class="num">Today p</th><th class="num">Today g</th><th class="num">Today pure</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="16" class="mut">No items.</td></tr>'}</tbody>
     </table></div>`;
   }
   return `<div class="page-head noprint">
@@ -4213,28 +4522,51 @@ function vDaily() {
   const d = rdate || today(), dd = dayData(d), bills = D.bills.filter(b => b.date === d);
   const rec = (D.rec || []).filter(r => r[0] === d), logs = (D.log || []).filter(l => l[0] === d);
   const amt = bills.reduce((a, b) => a + n(b.amt), 0), recG = rec.reduce((a, r) => a + n(r[3]), 0), logG = logs.reduce((a, l) => a + n(l[2]), 0);
-  const sp = salesProfitStats(bills);
+  const spSales = salesProfitStats(bills);
   const hasG = dd && dd.groups.length;
   const yq = hasG ? sumG(dd.groups, 'yq') : 0, yg = hasG ? sumG(dd.groups, 'yg') : 0, yp = hasG ? sumG(dd.groups, 'yp') : 0;
-  const aq = hasG ? sumG(dd.groups, 'aq') : 0, aw = hasG ? sumG(dd.groups, 'aw') : 0;
-  const sq = hasG ? sumG(dd.groups, 'sq') : 0, sw = hasG ? sumG(dd.groups, 'sw') : 0;
+  const aq = hasG ? sumG(dd.groups, 'aq') : 0, aw = hasG ? sumG(dd.groups, 'aw') : 0, ap = hasG ? sumG(dd.groups, 'ap') : 0;
+  const sq = hasG ? sumG(dd.groups, 'sq') : 0, sw = hasG ? sumG(dd.groups, 'sw') : 0, sp = hasG ? sumG(dd.groups, 'sp') : 0;
+  const xq = hasG ? sumG(dd.groups, 'xq') : 0, xw = hasG ? sumG(dd.groups, 'xw') : 0, xp = hasG ? sumG(dd.groups, 'xp') : 0;
   const tq = hasG ? sumG(dd.groups, 'tq') : 0, tg = hasG ? sumG(dd.groups, 'tg') : 0, tp = hasG ? sumG(dd.groups, 'tp') : 0;
-  const st = hasG ? `<tr><td>Yesterday stock (pcs · g)</td><td class="num">${yq} pcs · ${f3(yg)} g</td></tr><tr><td>Yesterday pure (g)</td><td class="num">${f3(yp)} g</td></tr><tr><td>Stock added</td><td class="num pos">${aq} pcs · ${f3(aw)} g</td></tr><tr><td>Stock sold</td><td class="num neg">${sq} pcs · ${f3(sw)} g</td></tr><tr><td>Today stock (pcs · g)</td><td class="num bold">${tq} pcs · ${f3(tg)} g</td></tr><tr><td>Today pure (g)</td><td class="num bold pos">${f3(tp)} g</td></tr>` : '<tr><td colspan="2" class="mut">No stock snapshot for this date.</td></tr>';
+  const st = hasG ? `
+    <tr><td>Yesterday Pieces</td><td class="num">${yq}</td></tr>
+    <tr><td>Yesterday Weight (g)</td><td class="num">${f3(yg)} g</td></tr>
+    <tr><td>Yesterday Pure (g)</td><td class="num">${f3(yp)} g</td></tr>
+    <tr><td>Added Pieces</td><td class="num pos">${aq}</td></tr>
+    <tr><td>Added Weight (g)</td><td class="num pos">${f3(aw)} g</td></tr>
+    <tr><td>Added Pure (g)</td><td class="num pos">${f3(ap)} g</td></tr>
+    <tr><td>Sold Pieces</td><td class="num neg">${sq}</td></tr>
+    <tr><td>Sold Weight (g)</td><td class="num neg">${f3(sw)} g</td></tr>
+    <tr><td>Sold Pure (g)</td><td class="num neg">${f3(sp)} g</td></tr>
+    <tr><td>Reddish Pieces</td><td class="num">${xq}</td></tr>
+    <tr><td>Reddish Weight (g)</td><td class="num">${f3(xw)} g</td></tr>
+    <tr><td>Reddish Pure (g)</td><td class="num">${f3(xp)} g</td></tr>
+    <tr class="sum-row"><th>Today Pieces</th><th class="num">${tq}</th></tr>
+    <tr class="sum-row"><th>Today Weight (g)</th><th class="num">${f3(tg)} g</th></tr>
+    <tr class="sum-row"><th>Today Pure (g)</th><th class="num pos">${f3(tp)} g</th></tr>
+  ` : '<tr><td colspan="2" class="mut">No stock snapshot for this date.</td></tr>';
   const pn = dd && dd.pendY !== undefined ? `<tr><td>Pending opening (g)</td><td class="num">${f3(dd.pendY)}</td></tr><tr><td>Pending closing (g)</td><td class="num bold">${f3(dd.pendT)}</td></tr>` : '';
   const brows = bills.map(b => {
     const bp = n(b.prof), brs = Math.round(bp * (n(b.rate) || SET().rate));
     return `<tr><td class="bold">#${b.no}</td><td>${esc(b.name)}</td><td class="num">${f3(b.pure)}</td>${own ? `<td class="num bold ${bp !== 0 ? cls(bp) : 'mut'}">${bp !== 0 ? f3(bp) : '—'}</td><td class="num ${bp !== 0 ? cls(brs) : 'mut'}">${bp !== 0 ? rs(brs) : '—'}</td>` : ''}<td class="num bold">${rs(b.amt)}</td></tr>`;
   }).join('');
   return `<div class="page-head noprint">
-    <div><h1 class="page-title">Daily Report</h1><p class="page-sub">Yesterday vs Today stock &amp; pure, sales, Buy/Sell touch &amp; profit summary</p></div>
+    <div><h1 class="page-title">Daily Report</h1><p class="page-sub">Yesterday vs Today stock, weight &amp; pure, sales, Buy/Sell touch &amp; profit summary</p></div>
     <button type="button" class="btn btn-gold btn-sm" data-action="print-doc" data-src="rprint">${ICONS.print} Print Report</button>
   </div>
   <div id="rprint">${dateBar(d)}
     <div class="kpi-grid">
-      <div class="kpi"><div class="kpi-label">Yesterday Pcs / Wt</div><div class="kpi-val">${yq} · ${f3(yg)} g</div><div class="kpi-sub">Pure: ${f3(yp)} g</div></div>
-      <div class="kpi pos-top"><div class="kpi-label">Today Pcs / Wt</div><div class="kpi-val pos">${tq} · ${f3(tg)} g</div><div class="kpi-sub">Pure: ${f3(tp)} g</div></div>
-      <div class="kpi"><div class="kpi-label">Bills / Sales</div><div class="kpi-val">${bills.length} · ${f3(sp.totPure)} g</div><div class="kpi-sub">${f3(sp.totGms)} g gross · ${rs(amt)} due</div></div>
-      ${own ? `<div class="kpi gold"><div class="kpi-label">Profit Today</div><div class="kpi-val ${cls(sp.totProfG)}">${f3(sp.totProfG)} g</div><div class="kpi-sub">${rs(sp.totProfRs)} value</div></div>` : ''}
+      <div class="kpi"><div class="kpi-label">Yesterday Pcs</div><div class="kpi-val">${yq}</div><div class="kpi-sub">Opening pieces</div></div>
+      <div class="kpi pos-top"><div class="kpi-label">Today Pcs</div><div class="kpi-val pos">${tq}</div><div class="kpi-sub">+${aq} added · −${sq} sold</div></div>
+      <div class="kpi"><div class="kpi-label">Yesterday Weight</div><div class="kpi-val">${f3(yg)} g</div><div class="kpi-sub">Opening weight</div></div>
+      <div class="kpi gold"><div class="kpi-label">Today Weight</div><div class="kpi-val">${f3(tg)} g</div><div class="kpi-sub">+${f3(aw)} g added</div></div>
+      <div class="kpi"><div class="kpi-label">Yesterday Pure</div><div class="kpi-val">${f3(yp)} g</div><div class="kpi-sub">Opening pure</div></div>
+      <div class="kpi pos-top"><div class="kpi-label">Today Pure</div><div class="kpi-val pos">${f3(tp)} g</div><div class="kpi-sub">+${f3(ap)} g added</div></div>
+      <div class="kpi"><div class="kpi-label">Bills</div><div class="kpi-val">${bills.length}</div><div class="kpi-sub">${rs(amt)} due</div></div>
+      <div class="kpi"><div class="kpi-label">Sales Weight</div><div class="kpi-val">${f3(spSales.totGms)} g</div><div class="kpi-sub">${spSales.totPcs} pcs sold</div></div>
+      <div class="kpi"><div class="kpi-label">Sales Pure</div><div class="kpi-val">${f3(spSales.totPure)} g</div><div class="kpi-sub">Billed pure gold</div></div>
+      ${own ? `<div class="kpi gold"><div class="kpi-label">Profit Today</div><div class="kpi-val ${cls(spSales.totProfG)}">${f3(spSales.totProfG)} g</div><div class="kpi-sub">${rs(spSales.totProfRs)} value</div></div>` : ''}
       <div class="kpi"><div class="kpi-label">Receipts Net</div><div class="kpi-val">${f3(recG)} g</div><div class="kpi-sub">${rec.length} entry(s)</div></div>
       <div class="kpi"><div class="kpi-label">Manual Pending</div><div class="kpi-val">${f3(logG)} g</div><div class="kpi-sub">${logs.length} entry(s)</div></div>
     </div>
@@ -5231,7 +5563,7 @@ function vRep() {
     <div class="kpi gold"><div class="kpi-label">Today Pure</div><div class="kpi-val">${f3(sk.tPure)} g</div><div class="kpi-sub">Closing pure</div></div>
     <div class="kpi pos-top"><div class="kpi-label">Owed to Us</div><div class="kpi-val pos">${f3(owe)} g</div></div>
     <div class="kpi neg-top"><div class="kpi-label">We Owe</div><div class="kpi-val neg">${f3(owed)} g</div></div>
-    <div class="kpi gold"><div class="kpi-label">Hand Pure</div><div class="kpi-val">${f3(D.hand || 0)} g</div></div>
+    <div class="kpi gold"><div class="kpi-label">Hand Pure</div><div class="kpi-val">${f3(D.hand || 0)} g</div><div class="kpi-sub"><button type="button" class="table-link small" data-action="go" data-tab="rec">Add / Adjust</button></div></div>
     <div class="kpi"><div class="kpi-label">Bills Saved</div><div class="kpi-val">${D.bills.length}</div></div>
   </div>
 
@@ -5243,7 +5575,7 @@ function vRep() {
         <tr><td>Yesterday Stock (Opening)</td><td class="num">${sk.yPcs}</td><td class="num">${f3(sk.yWt)}</td><td class="num">${f3(sk.yPure)}</td></tr>
         <tr><td>Added Today</td><td class="num pos">+${sk.aPcs}</td><td class="num pos">+${f3(sk.aWt)}</td><td class="num pos">+${f3(sk.aPure)}</td></tr>
         <tr><td>Sold Today</td><td class="num neg">${sk.sPcs ? '−' + sk.sPcs : '0'}</td><td class="num neg">${sk.sWt ? '−' + f3(sk.sWt) : '0.000'}</td><td class="num neg">${sk.sPure ? '−' + f3(sk.sPure) : '0.000'}</td></tr>
-        <tr><td>Reddish / Returned</td><td class="num">${sk.xPcs}</td><td class="num">${f3(sk.xWt)}</td><td class="num">—</td></tr>
+        <tr><td>Reddish / Returned</td><td class="num">${sk.xPcs}</td><td class="num">${f3(sk.xWt)}</td><td class="num">${f3(sk.xPure)}</td></tr>
         <tr class="sum-row"><th>Today Stock (Closing)</th><th class="num">${sk.tPcs}</th><th class="num">${f3(sk.tWt)}</th><th class="num">${f3(sk.tPure)}</th></tr>
       </tbody>
     </table>
@@ -6426,6 +6758,10 @@ document.addEventListener('click', ev => {
     case 'save-cust': saveCust(); break;
     case 'del-cust': confirmDelCust(); break;
     case 'imp-cust': impCust(); break;
+    case 'dl-cust-tpl': downloadCustTemplate(); break;
+    case 'export-cust-xlsx': exportCustExcel(); break;
+    case 'commit-bulk-cust': commitBulkCusts(); break;
+    case 'clear-bulk-cust': bulkCustDraft = null; render(); break;
     case 'post-pend': postPend(); break;
     case 'rec-amt': recAmt(); break;
     case 'katcha-book': katchaBook(); break;
@@ -6436,6 +6772,7 @@ document.addEventListener('click', ev => {
     case 'rec-metal-print': recMetal(true); break;
     case 'ret-metal': retMetal(false); break;
     case 'ret-metal-print': retMetal(true); break;
+    case 'hp-adjust': adjustHandPure(); break;
     case 'print-last-rec': openMetalVoucher(lastRecVoucher); break;
     case 'print-last-ret': if (D.lastRet) openMetalVoucher({ kind: 'ret', date: D.lastRet.date, name: D.lastRet.name, gms: D.lastRet.gms, touch: D.lastRet.touch, pure: D.lastRet.pure, bal: D.lastRet.bal }); break;
     case 'print-rec-row': { const r = (D.rec || [])[+btn.dataset.idx]; const v = r ? voucherFromRecRow(r) : null; if (v) openMetalVoucher(v); else toast('No printable voucher for this row.', 'info'); break; }
@@ -6564,6 +6901,7 @@ document.addEventListener('input', ev => {
   else if (act === 'cust-filter') { readDraft(); custFilter = el.value; render('cf'); }
   else if (act === 'rec-calc') { readRecDraft(); updateCashPreview(); }
   else if (act === 'rec-field') { readRecDraft(); }
+  else if (act === 'hp-preview') { updateHandPurePreview(); }
   else if (act === 'tag-name-autofill') { autoFillTagFromName(el.value); }
 });
 
@@ -6626,6 +6964,9 @@ document.addEventListener('change', ev => {
     }
     case 'upload-bulk-tags': handleBulkTagFile(el); break;
     case 'toggle-bulk-autosel': if (bulkTagDraft) bulkTagDraft.autoSelect = !!el.checked; break;
+    case 'upload-bulk-cust': handleBulkCustFile(el); break;
+    case 'toggle-bulk-cust-upd': if (bulkCustDraft) { bulkCustDraft.updateExisting = !!el.checked; render(); } break;
+    case 'hp-preview': updateHandPurePreview(); break;
     case 'change-user-role': handleChangeUserRole(el.dataset.user, el.value); break;
     case 'restore-file': {
       if (!canResetData()) { el.value = ''; return toast('Only Admin on the primary Google PC can import backups.', 'err'); }
