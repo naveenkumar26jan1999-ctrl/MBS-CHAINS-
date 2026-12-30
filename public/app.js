@@ -1184,7 +1184,7 @@ let loginFails = 0;
 let loginLockUntil = 0;
 const SESSION_KEY = 'SMBS_USER_SESSION_V1';
 const PBKDF2_ITERS = 150000;
-const APP_VERSION = '2.17.0';
+const APP_VERSION = '2.18.0';
 const APP_UPDATED = '2026-12-30';
 let pendingLoginAudit = null;
 let bulkTagDraft = null;
@@ -4472,7 +4472,6 @@ function signedPure(v) {
 }
 function pureReconcileCardHTML(rec, dt, bills) {
   const own = canSeeProfit();
-  const rate = n(SET().rate);
   const billProf = bills && bills.length ? round3(sumBProf(bills)) : 0;
   return `<div class="card wrap">
     <div class="card-hd">
@@ -4490,8 +4489,8 @@ function pureReconcileCardHTML(rec, dt, bills) {
         <tr><td><b>Balance After Paying We Owe</b> <span class="mut small">(Physical − We Owe)</span></td><td class="num bold ${cls(rec.afterWeOweY)}">${signedPure(rec.afterWeOweY)}</td><td class="num bold ${cls(rec.afterWeOweT)}">${signedPure(rec.afterWeOweT)}</td><td class="num ${cls(rec.afterWeOweT - rec.afterWeOweY)}">${signedPure(rec.afterWeOweT - rec.afterWeOweY)}</td></tr>
         <tr><td>Net Pending Holders <span class="mut small">(They − We)</span></td><td class="num ${cls(rec.pendY)}">${signedPure(rec.pendY)}</td><td class="num ${cls(rec.pendT)}">${signedPure(rec.pendT)}</td><td class="num ${cls(rec.pendT - rec.pendY)}">${signedPure(rec.pendT - rec.pendY)}</td></tr>
         <tr class="sum-row"><th>Total Net Business Pure <span class="mut small">(Stock + Hand + Pending)</span></th><th class="num ${cls(rec.netY)}">${signedPure(rec.netY)}</th><th class="num ${cls(rec.netT)}">${signedPure(rec.netT)}</th><th class="num ${cls(rec.netProfit)}">${signedPure(rec.netProfit)}</th></tr>
-        ${own ? `<tr><td><b>Pure Added / Net Profit</b> <span class="mut small">(Today Net − Yesterday Net)</span></td><td class="num mut">—</td><td class="num bold ${cls(rec.netProfit)}">${signedPure(rec.netProfit)} g</td><td class="num bold ${cls(rec.netProfit)}">${rate ? rs(Math.round(rec.netProfit * rate)) : '—'}</td></tr>` : ''}
-        ${own && bills && bills.length ? `<tr><td>Bill Margin Profit <span class="mut small">(${bills.length} bill(s) on ${esc(dt)})</span></td><td class="num mut">—</td><td class="num bold ${cls(billProf)}">${signedPure(billProf)} g</td><td class="num ${cls(billProf)}">${rate ? rs(Math.round(billProf * rate)) : '—'}</td></tr>` : ''}
+        ${own ? `<tr><td><b>Pure Added / Net Profit</b> <span class="mut small">(Today Net − Yesterday Net)</span></td><td class="num mut">—</td><td class="num mut">—</td><td class="num bold ${cls(rec.netProfit)}">${signedPure(rec.netProfit)} g</td></tr>` : ''}
+        ${own && bills && bills.length ? `<tr><td>Bill Margin Profit <span class="mut small">(${bills.length} bill(s) on ${esc(dt)})</span></td><td class="num mut">—</td><td class="num mut">—</td><td class="num bold ${cls(billProf)}">${signedPure(billProf)} g</td></tr>` : ''}
       </tbody>
     </table>
     <div class="mut small mt8">Negative pending balances reduce Net Pure because we owe dealers/holders; positive balances add what customers/refiners owe us. <b>Balance After Paying We Owe</b> shows pure remaining in hand + stock after settling all payables.</div>
@@ -4601,7 +4600,7 @@ function salesProfitStats(bills) {
   };
 }
 
-function salesProfitCard(bills, title) {
+function salesProfitCard(bills, title, showCash = true) {
   const own = canSeeProfit();
   const st = salesProfitStats(bills);
   const trs = st.rows.map(x => `<tr>
@@ -4613,21 +4612,21 @@ function salesProfitCard(bills, title) {
     <td class="num">${esc(x.t)}%</td>
     ${own ? `<td class="num mut">${x.hasPt ? f3(x.bp) : '—'}</td>` : ''}
     <td class="num">${f3(x.sp)}</td>
-    ${own ? `<td class="num bold ${x.hasPt ? cls(x.prof) : 'mut'}">${x.hasPt ? f3(x.prof) : '—'}</td><td class="num bold ${x.hasPt ? cls(x.profRs) : 'mut'}">${x.hasPt ? rs(x.profRs) : '—'}</td>` : ''}
+    ${own ? `<td class="num bold ${x.hasPt ? cls(x.prof) : 'mut'}">${x.hasPt ? f3(x.prof) : '—'}</td>${showCash ? `<td class="num bold ${x.hasPt ? cls(x.profRs) : 'mut'}">${x.hasPt ? rs(x.profRs) : '—'}</td>` : ''}` : ''}
   </tr>`).join('');
-  const cols = own ? 10 : 6;
+  const cols = own ? (showCash ? 10 : 9) : 6;
   return `<div class="card wrap"><div class="card-hd"><h2 class="card-title">${esc(title)}</h2><span class="badge badge-gold">${bills.length} bill(s) · ${f3(st.totGms)} g gross · ${f3(st.totPure)} g pure</span></div>
     <table>
-      <thead><tr><th>Item Sold</th><th>Type</th><th class="num">Pcs</th><th class="num">Gms</th>${own ? '<th class="num">Buy %</th>' : ''}<th class="num">Sell %</th>${own ? '<th class="num">Buy Pure g</th>' : ''}<th class="num">Sale Pure g</th>${own ? '<th class="num">Profit g</th><th class="num">Profit ₹</th>' : ''}</tr></thead>
+      <thead><tr><th>Item Sold</th><th>Type</th><th class="num">Pcs</th><th class="num">Gms</th>${own ? '<th class="num">Buy %</th>' : ''}<th class="num">Sell %</th>${own ? '<th class="num">Buy Pure g</th>' : ''}<th class="num">Sale Pure g</th>${own ? `<th class="num">Profit g</th>${showCash ? '<th class="num">Profit ₹</th>' : ''}` : ''}</tr></thead>
       <tbody>${trs || `<tr><td colspan="${cols}" class="mut">No sales recorded in this period.</td></tr>`}</tbody>
-      ${st.rows.length ? `<tfoot><tr class="sum-row"><th colspan="2">TOTAL</th><th class="num">${st.totPcs}</th><th class="num">${f3(st.totGms)}</th>${own ? '<th></th>' : ''}<th></th>${own ? `<th class="num">${f3(st.totBuyPure)}</th>` : ''}<th class="num">${f3(st.totPure)}</th>${own ? `<th class="num ${cls(st.totProfG)}">${f3(st.totProfG)}</th><th class="num ${cls(st.totProfRs)}">${rs(st.totProfRs)}</th>` : ''}</tr></tfoot>` : ''}
+      ${st.rows.length ? `<tfoot><tr class="sum-row"><th colspan="2">TOTAL</th><th class="num">${st.totPcs}</th><th class="num">${f3(st.totGms)}</th>${own ? '<th></th>' : ''}<th></th>${own ? `<th class="num">${f3(st.totBuyPure)}</th>` : ''}<th class="num">${f3(st.totPure)}</th>${own ? `<th class="num ${cls(st.totProfG)}">${f3(st.totProfG)}</th>${showCash ? `<th class="num ${cls(st.totProfRs)}">${rs(st.totProfRs)}</th>` : ''}` : ''}</tr></tfoot>` : ''}
     </table>
     ${own ? `<div class="mut small mt8">Internal owner view: Buy % &amp; Profit are shown here, in Stock, Daily, and Monthly reports — <b>never</b> on customer invoices or barcode labels.</div>` : ''}
   </div>`;
 }
 
 function salesOn(d, bills) {
-  return salesProfitCard(bills, `Sales & Profit on ${d}`);
+  return salesProfitCard(bills, `Sales & Profit on ${d}`, false);
 }
 
 function vSRep() {
@@ -4658,7 +4657,7 @@ function vSRep() {
       <div class="kpi"><div class="kpi-label">Yesterday Pure</div><div class="kpi-val">${f3(yp)} g</div><div class="kpi-sub">Opening pure</div></div>
       <div class="kpi pos-top"><div class="kpi-label">Today Pure</div><div class="kpi-val pos">${f3(tp)} g</div><div class="kpi-sub">+${f3(ap)} g added${sp ? ` · −${f3(sp)} g sold` : ''}</div></div>
       <div class="kpi ${pr.afterWeOweT >= 0 ? 'pos-top' : 'neg-top'}"><div class="kpi-label">After Paying We Owe</div><div class="kpi-val ${cls(pr.afterWeOweT)}">${signedPure(pr.afterWeOweT)} g</div><div class="kpi-sub">Physical ${f3(pr.physT)} − We Owe ${f3(pr.weT)}</div></div>
-      ${own ? `<div class="kpi gold"><div class="kpi-label">Net Profit (Pure Added)</div><div class="kpi-val ${cls(pr.netProfit)}">${signedPure(pr.netProfit)} g</div><div class="kpi-sub">Today Net − Yesterday Net${SET().rate ? ` · ${rs(Math.round(pr.netProfit * n(SET().rate)))}` : ''}</div></div>` : ''}
+      ${own ? `<div class="kpi gold"><div class="kpi-label">Net Profit (Pure Added)</div><div class="kpi-val ${cls(pr.netProfit)}">${signedPure(pr.netProfit)} g</div><div class="kpi-sub">Today Net − Yesterday Net (pure g)</div></div>` : ''}
     </div>
     <div class="card"><div class="card-hd"><h2 class="card-title">Stock Summary · ${esc(d)}${dd.mode === 'auto' ? ' (Auto by entry date)' : dd.live ? ' (Open Day)' : ' (Closed Day)'}</h2></div><table>
       <thead><tr><th>Stage</th><th class="num">Pcs</th><th class="num">Weight g</th><th class="num">Pure g</th></tr></thead>
@@ -4678,7 +4677,7 @@ function vSRep() {
     </table></div>`;
   }
   return `<div class="page-head noprint">
-    <div><h1 class="page-title">Stock Report</h1><p class="page-sub">Yesterday vs Today stock, pure, pending reconciliation, net profit &amp; item-wise profit</p></div>
+    <div><h1 class="page-title">Stock Report</h1><p class="page-sub">Yesterday vs Today stock, pure balance, pending reconciliation &amp; pure profit (g)</p></div>
     <button type="button" class="btn btn-gold btn-sm" data-action="print-doc" data-src="rprint">${ICONS.print} Print Report</button>
   </div><div id="rprint">${dateBar(d)}${body}${salesOn(d, bills)}</div>`;
 }
@@ -4688,7 +4687,7 @@ function vDaily() {
   const d = rdate || today(), dd = dayData(d), bills = D.bills.filter(b => b.date === d);
   const pr = pureReconcile(d, dd);
   const rec = (D.rec || []).filter(r => r[0] === d), logs = (D.log || []).filter(l => l[0] === d);
-  const amt = bills.reduce((a, b) => a + n(b.amt), 0), recG = rec.reduce((a, r) => a + n(r[3]), 0), logG = logs.reduce((a, l) => a + n(l[2]), 0);
+  const recG = rec.reduce((a, r) => a + n(r[3]), 0), logG = logs.reduce((a, l) => a + n(l[2]), 0);
   const spSales = salesProfitStats(bills);
   const hasG = dd && dd.groups.length;
   const yq = hasG ? sumG(dd.groups, 'yq') : 0, yg = hasG ? sumG(dd.groups, 'yg') : 0, yp = hasG ? sumG(dd.groups, 'yp') : 0;
@@ -4705,11 +4704,11 @@ function vDaily() {
   ` : '<tr><td colspan="4" class="mut">No stock snapshot for this date.</td></tr>';
   const pn = dd && dd.pendY !== undefined ? `<tr><td>Pending holders: opening</td><td></td><td></td><td class="num ${cls(pr.pendY)}">${signedPure(pr.pendY)}</td></tr><tr><td>Pending holders: closing</td><td></td><td></td><td class="num ${cls(pr.pendT)}">${signedPure(pr.pendT)}</td></tr>` : '';
   const brows = bills.map(b => {
-    const bp = n(b.prof), brs = Math.round(bp * (n(b.rate) || SET().rate));
-    return `<tr><td class="bold">#${b.no}</td><td>${esc(b.name)}</td><td class="num">${f3(b.pure)}</td>${own ? `<td class="num bold ${bp !== 0 ? cls(bp) : 'mut'}">${bp !== 0 ? f3(bp) : '—'}</td><td class="num ${bp !== 0 ? cls(brs) : 'mut'}">${bp !== 0 ? rs(brs) : '—'}</td>` : ''}<td class="num bold">${rs(b.amt)}</td></tr>`;
+    const bp = n(b.prof);
+    return `<tr><td class="bold">#${b.no}</td><td>${esc(b.name)}</td><td class="num">${f3(b.pure)}</td>${own ? `<td class="num bold ${bp !== 0 ? cls(bp) : 'mut'}">${bp !== 0 ? f3(bp) : '—'}</td>` : ''}</tr>`;
   }).join('');
   return `<div class="page-head noprint">
-    <div><h1 class="page-title">Daily Report</h1><p class="page-sub">Yesterday vs Today stock, pure reconciliation, net profit, holders &amp; sales summary</p></div>
+    <div><h1 class="page-title">Daily Report</h1><p class="page-sub">Yesterday vs Today stock, pure balance, pending reconciliation, holders &amp; pure profit (g)</p></div>
     <button type="button" class="btn btn-gold btn-sm" data-action="print-doc" data-src="rprint">${ICONS.print} Print Report</button>
   </div>
   <div id="rprint">${dateBar(d)}
@@ -4721,22 +4720,22 @@ function vDaily() {
       <div class="kpi"><div class="kpi-label">Yesterday Pure</div><div class="kpi-val">${f3(yp)} g</div><div class="kpi-sub">Opening pure</div></div>
       <div class="kpi pos-top"><div class="kpi-label">Today Pure</div><div class="kpi-val pos">${f3(tp)} g</div><div class="kpi-sub">+${f3(ap)} g added</div></div>
       <div class="kpi ${pr.afterWeOweT >= 0 ? 'pos-top' : 'neg-top'}"><div class="kpi-label">After Paying We Owe</div><div class="kpi-val ${cls(pr.afterWeOweT)}">${signedPure(pr.afterWeOweT)} g</div><div class="kpi-sub">Physical ${f3(pr.physT)} − We Owe ${f3(pr.weT)}</div></div>
-      ${own ? `<div class="kpi gold"><div class="kpi-label">Net Profit (Pure Added)</div><div class="kpi-val ${cls(pr.netProfit)}">${signedPure(pr.netProfit)} g</div><div class="kpi-sub">Today Net − Yesterday Net${SET().rate ? ` · ${rs(Math.round(pr.netProfit * n(SET().rate)))}` : ''}</div></div>` : ''}
-      <div class="kpi"><div class="kpi-label">Bills</div><div class="kpi-val">${bills.length}</div><div class="kpi-sub">${rs(amt)} due</div></div>
+      ${own ? `<div class="kpi gold"><div class="kpi-label">Net Profit (Pure Added)</div><div class="kpi-val ${cls(pr.netProfit)}">${signedPure(pr.netProfit)} g</div><div class="kpi-sub">Today Net − Yesterday Net (pure g)</div></div>` : ''}
+      <div class="kpi"><div class="kpi-label">Bills</div><div class="kpi-val">${bills.length}</div><div class="kpi-sub">Saved on ${esc(d)}</div></div>
       <div class="kpi"><div class="kpi-label">Sales Weight</div><div class="kpi-val">${f3(spSales.totGms)} g</div><div class="kpi-sub">${spSales.totPcs} pcs sold</div></div>
       <div class="kpi"><div class="kpi-label">Sales Pure</div><div class="kpi-val">${f3(spSales.totPure)} g</div><div class="kpi-sub">Billed pure gold</div></div>
-      ${own ? `<div class="kpi gold"><div class="kpi-label">Bill Margin Profit</div><div class="kpi-val ${cls(spSales.totProfG)}">${f3(spSales.totProfG)} g</div><div class="kpi-sub">${rs(spSales.totProfRs)} value</div></div>` : ''}
+      ${own ? `<div class="kpi gold"><div class="kpi-label">Bill Margin Profit</div><div class="kpi-val ${cls(spSales.totProfG)}">${f3(spSales.totProfG)} g</div><div class="kpi-sub">Pure gold profit (g)</div></div>` : ''}
       <div class="kpi"><div class="kpi-label">Receipts Net</div><div class="kpi-val">${f3(recG)} g</div><div class="kpi-sub">${rec.length} entry(s)</div></div>
       <div class="kpi"><div class="kpi-label">Manual Pending</div><div class="kpi-val">${f3(logG)} g</div><div class="kpi-sub">${logs.length} entry(s)</div></div>
     </div>
-    ${salesProfitCard(bills, `Item-Wise Sales & Profit · ${d}`)}
+    ${salesProfitCard(bills, `Item-Wise Sales & Profit · ${d}`, false)}
     <div class="card"><div class="card-hd"><h2 class="card-title">Daily Summary · ${esc(d)}${dd && dd.mode === 'auto' ? ' (Auto by entry date)' : dd && dd.live ? ' (Open Day)' : ' (Closed Day)'}</h2></div><table>
       <thead><tr><th>Stage</th><th class="num">Pcs</th><th class="num">Weight g</th><th class="num">Pure g</th></tr></thead>
       <tbody>${st}${pn}</tbody>
     </table></div>
     ${pureReconcileCardHTML(pr, d, bills)}
     ${holdersBreakdownHTML(d)}
-    <div class="card wrap"><div class="card-hd"><h2 class="card-title">Bills on ${esc(d)}</h2></div><table><thead><tr><th>No</th><th>Customer</th><th class="num">Pure g</th>${own ? '<th class="num">Profit g</th><th class="num">Profit ₹</th>' : ''}<th class="num">Amount ₹</th></tr></thead><tbody>${brows || `<tr><td colspan="${own ? 6 : 4}" class="mut">No bills on this date.</td></tr>`}</tbody></table></div>
+    <div class="card wrap"><div class="card-hd"><h2 class="card-title">Bills on ${esc(d)}</h2></div><table><thead><tr><th>No</th><th>Customer</th><th class="num">Pure g</th>${own ? '<th class="num">Profit g</th>' : ''}</tr></thead><tbody>${brows || `<tr><td colspan="${own ? 4 : 3}" class="mut">No bills on this date.</td></tr>`}</tbody></table></div>
   </div>`;
 }
 

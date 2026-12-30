@@ -1,5 +1,5 @@
 {
-  "version": "2.17.0",
+  "version": "2.18.0",
   "updated": "2026-12-30",
-  "notes": "Rename GitHub Pages URL to smd-mbs-24; add SEO metadata (canonical, Open Graph, JSON-LD, robots.txt, sitemap.xml) and Chrome/Edge/mobile PWA install support (manifest, icons, network-first service worker)"
+  "notes": "Show Pure gold grams (g) only in Stock Report, Daily Report, and Pure Reconciliation — removed all cash (₹ / Amount) columns and values from those reports"
 }
