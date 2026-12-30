@@ -34,15 +34,15 @@ rules_version = '2';
 //   /shops/{shopId}/activity/{docId}:
 //     get, list: shop member
 //     create:    shop member (for kind=='audit': actor==callerEmail() and amount==0)
-//     update:    shop member, only when kind!='audit', kind immutable
-//     delete:    owner only for kind=='audit'; shop member for kind!='audit'
+//     update:    shop member, only when kind!='audit', kind immutable (date/actor/label/amount/detail/seq immutable for non-owners)
+//     delete:    owner only
 //   /shops/{shopId}/users/{docId}:
 //     get, list: shop member (required for in-shop User ID + Password login on authorized PCs)
 //     create:    owner (any role) OR shop member (role == 'staff' only); createdAt == request.time
 //     update:    owner (any role) OR shop member (only existing & resulting role == 'staff'); fid/username/createdAt immutable
-//     delete:    owner (any role) OR shop member (existing role == 'staff' only)
+//     delete:    owner only
 //   /shops/{shopId}/config/{docId}:
-//     get:            shop member (docId in ['recovery', 'email_labels']; needed for Security Code verification & PC labels on authorized PCs)
+//     get:            owner only (docId in ['recovery', 'email_labels']; keeps Recovery Key hash & PC labels off invited non-owner PCs)
 //     list:           denied (false)
 //     create, update: owner only, docId in ['recovery', 'email_labels'], strict schema validation
 //     delete:         owner only, docId in ['recovery', 'email_labels']
@@ -560,11 +560,12 @@ service cloud.firestore {
           && resource.data.kind != 'audit'
           && request.resource.data.kind == resource.data.kind
           && isValidActivity(request.resource.data)
-          && request.resource.data.fid == docId;
-        allow delete: if (
-          (resource.data.kind == 'audit' && isShopOwner(shopId))
-          || (resource.data.kind != 'audit' && isShopMember(shopId))
-        );
+          && request.resource.data.fid == docId
+          && (
+            isShopOwner(shopId)
+            || areImmutableFieldsUnchanged(['date', 'actor', 'label', 'amount', 'detail', 'seq'])
+          );
+        allow delete: if isShopOwner(shopId);
       }
 
       match /history/{docId} {
@@ -596,12 +597,11 @@ service cloud.firestore {
               && request.resource.data.role == 'staff'
             )
           );
-        allow delete: if isShopOwner(shopId)
-          || (isShopMember(shopId) && resource.data.role == 'staff');
+        allow delete: if isShopOwner(shopId);
       }
 
       match /config/{docId} {
-        allow get: if isShopMember(shopId) && docId in ['recovery', 'email_labels'];
+        allow get: if isShopOwner(shopId) && docId in ['recovery', 'email_labels'];
         allow list: if false;
         allow create, update: if isShopOwner(shopId) && (
           (docId == 'recovery' && isValidRecoveryConfig(request.resource.data))

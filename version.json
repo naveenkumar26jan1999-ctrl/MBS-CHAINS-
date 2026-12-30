@@ -1,5 +1,5 @@
 {
-  "version": "2.18.0",
+  "version": "2.19.0",
   "updated": "2026-12-30",
-  "notes": "Show Pure gold grams (g) only in Stock Report, Daily Report, and Pure Reconciliation — removed all cash (₹ / Amount) columns and values from those reports"
+  "notes": "Security hardening: strictly Admin-only security & user-account controls, persistent brute-force lockout, stronger new-password policy, idle auto-lock, full state wipe on sign-out/switch, sandboxed HTML print previews, ZIP-bomb guards, hardened HTTP headers, and tightened Firestore rules"
 }

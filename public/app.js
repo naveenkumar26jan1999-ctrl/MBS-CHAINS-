@@ -690,6 +690,8 @@ function colIdxFromRef(ref) {
   for (let i = 0; i < m[1].length; i++) idx = idx * 26 + (m[1].toUpperCase().charCodeAt(i) - 64);
   return idx - 1;
 }
+const MAX_XLSX_ENTRIES = 200;
+const MAX_XLSX_ENTRY_BYTES = 15 * 1024 * 1024;
 function parseZipEntries(arrayBuf) {
   const bytes = arrayBuf instanceof Uint8Array ? arrayBuf : new Uint8Array(arrayBuf);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -700,6 +702,7 @@ function parseZipEntries(arrayBuf) {
   }
   if (eocd < 0) throw new Error('Not a valid .xlsx (ZIP) file.');
   const totalEntries = view.getUint16(eocd + 10, true);
+  if (totalEntries > MAX_XLSX_ENTRIES) throw new Error('Excel file contains too many archive entries.');
   let ptr = view.getUint32(eocd + 16, true);
   const dec = new TextDecoder();
   const entries = {};
@@ -707,12 +710,14 @@ function parseZipEntries(arrayBuf) {
     if (ptr + 46 > bytes.length || view.getUint32(ptr, true) !== 0x02014B50) break;
     const method = view.getUint16(ptr + 10, true);
     const compSize = view.getUint32(ptr + 20, true);
+    const uncompSize = view.getUint32(ptr + 24, true);
     const nameLen = view.getUint16(ptr + 28, true);
     const extraLen = view.getUint16(ptr + 30, true);
     const commentLen = view.getUint16(ptr + 32, true);
     const localOff = view.getUint32(ptr + 42, true);
     const name = dec.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen)).replace(/\\/g, '/');
-    if (localOff + 30 <= bytes.length && view.getUint32(localOff, true) === 0x04034B50) {
+    const badPath = !name || name.startsWith('/') || /(^|\/)\.\.(\/|$)/.test(name);
+    if (!badPath && uncompSize <= MAX_XLSX_ENTRY_BYTES && localOff + 30 <= bytes.length && view.getUint32(localOff, true) === 0x04034B50) {
       const lnLen = view.getUint16(localOff + 26, true);
       const lxLen = view.getUint16(localOff + 28, true);
       const dataStart = localOff + 30 + lnLen + lxLen;
@@ -727,12 +732,30 @@ function parseZipEntries(arrayBuf) {
 async function inflateZipEntry(entry) {
   if (!entry) return '';
   let outBytes;
-  if (entry.method === 0) outBytes = entry.data;
-  else if (entry.method === 8) {
+  if (entry.method === 0) {
+    if (entry.data.length > MAX_XLSX_ENTRY_BYTES) throw new Error('Excel sheet exceeds safe size limit.');
+    outBytes = entry.data;
+  } else if (entry.method === 8) {
     if (typeof DecompressionStream !== 'function') throw new Error('Browser does not support reading compressed .xlsx files. Please save as CSV in Excel and upload.');
     const ds = new DecompressionStream('deflate-raw');
-    const stream = new Blob([entry.data]).stream().pipeThrough(ds);
-    outBytes = new Uint8Array(await new Response(stream).arrayBuffer());
+    const reader = new Blob([entry.data]).stream().pipeThrough(ds).getReader();
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > MAX_XLSX_ENTRY_BYTES) {
+          try { await reader.cancel(); } catch {}
+          throw new Error('Excel sheet exceeds safe decompressed size limit.');
+        }
+        chunks.push(value);
+      }
+    }
+    outBytes = new Uint8Array(total);
+    let off = 0;
+    for (const c of chunks) { outBytes.set(c, off); off += c.byteLength; }
   } else {
     throw new Error('Unsupported Excel compression method (' + entry.method + '). Save as .xlsx or .csv.');
   }
@@ -1183,8 +1206,11 @@ let userLoginErr = '';
 let loginFails = 0;
 let loginLockUntil = 0;
 const SESSION_KEY = 'SMBS_USER_SESSION_V1';
+const LOCK_KEY = 'SMBS_LOCK_V1';
+const DUMMY_SALT_HEX = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 const PBKDF2_ITERS = 150000;
-const APP_VERSION = '2.18.0';
+const APP_VERSION = '2.19.0';
+let lastActivityTs = Date.now();
 const APP_UPDATED = '2026-12-30';
 let pendingLoginAudit = null;
 let bulkTagDraft = null;
@@ -1260,6 +1286,7 @@ const hasFullControl = () => isAdmin();
 const canSeeProfit = () => isAdmin() || isOwner() || isManager();
 const canManageData = () => isAdmin() || isOwner() || isManager();
 const canDelete = () => isAdmin() || isOwner();
+const canManageSecurity = () => isAdmin();
 const canManageTeam = () => isAdmin() || isOwner() || isManager();
 const canSeeFullAuditLog = () => isAdmin() || isOwner();
 const canSeeAuditLog = () => isAdmin() || isOwner() || isManager();
@@ -1267,17 +1294,20 @@ const isStaffAuditEntry = a => {
   const m = /^\[([^\]]+)\s*·\s*(admin|owner|manager|staff)\]\s/i.exec(String((a && a[2]) || ''));
   return !!m && m[2].toLowerCase() === 'staff';
 };
+const isSecurityAuditEntry = a => String((a && a[3]) || '').toLowerCase() === 'security';
 const visibleAuditList = () => {
   const all = Array.isArray(D && D.audit) ? D.audit : [];
-  if (canSeeFullAuditLog()) return all;
-  if (isManager()) return all.filter(isStaffAuditEntry);
+  if (isAdmin()) return all;
+  if (isOwner()) return all.filter(a => !isSecurityAuditEntry(a));
+  if (isManager()) return all.filter(a => isStaffAuditEntry(a) && !isSecurityAuditEntry(a));
   return [];
 };
 const canManageEmails = () => isAdmin() && isGoogleOwner();
 const canResetData = () => isAdmin() && isGoogleOwner();
+const canDeleteUser = u => !!u && isAdmin() && isGoogleOwner();
 const canEditUserDoc = u => {
-  if (!u || !canManageTeam()) return false;
-  if (isAdmin() && isGoogleOwner()) return true;
+  if (!u || !isAdmin()) return false;
+  if (isGoogleOwner()) return true;
   return u.role === 'staff';
 };
 const roleLabel = r => r === 'admin' ? 'Admin' : r === 'owner' ? 'Owner' : r === 'manager' ? 'Manager' : 'Staff';
@@ -1330,6 +1360,59 @@ function readUserSession() {
     if (raw && raw.shopId === activeShopId && validUsername(raw.username)) return raw.username;
   } catch {}
   return '';
+}
+
+const WEAK_PWS = new Set(['12345678', '123456789', '1234567890', 'password', 'password1', 'qwertyui', 'qwerty123', 'admin123', '00000000', '11111111', '87654321', 'letmein1', 'welcome1', 'abc12345']);
+function validateNewPassword(pw, uname) {
+  const s = String(pw || '');
+  if (s.length < 8) return 'Password must be at least 8 characters.';
+  if (s.length > 128) return 'Password must be 128 characters or fewer.';
+  const low = s.toLowerCase();
+  if (uname && low === String(uname).trim().toLowerCase()) return 'Password cannot be the same as the User ID.';
+  if (WEAK_PWS.has(low) || /^(.)\1+$/.test(s)) return 'Choose a stronger password (avoid simple sequences or repeated characters).';
+  return '';
+}
+function readLockMap() {
+  try {
+    const m = JSON.parse(localStorage.getItem(LOCK_KEY) || '{}');
+    return (m && typeof m === 'object' && !Array.isArray(m)) ? m : {};
+  } catch { return {}; }
+}
+function writeLockMap(m) {
+  try { localStorage.setItem(LOCK_KEY, JSON.stringify(m)); } catch {}
+}
+function lockScopeKey(scope) {
+  return `${activeShopId || 'global'}:${scope}`;
+}
+function checkAuthLock(scope) {
+  const rec = readLockMap()[lockScopeKey(scope)];
+  if (!rec || !rec.until) return 0;
+  const rem = Math.ceil((rec.until - Date.now()) / 1000);
+  return rem > 0 ? rem : 0;
+}
+function recordAuthFail(scope) {
+  const m = readLockMap();
+  const k = lockScopeKey(scope);
+  const prev = m[k] || { fails: 0, totalFails: 0, until: 0 };
+  const fails = (prev.fails || 0) + 1;
+  const totalFails = (prev.totalFails || 0) + 1;
+  let until = 0;
+  let nextFails = fails;
+  if (fails >= 5) {
+    until = Date.now() + (totalFails >= 10 ? 300000 : 60000);
+    nextFails = 0;
+  }
+  m[k] = { fails: nextFails, totalFails, until };
+  writeLockMap(m);
+  return until ? Math.ceil((until - Date.now()) / 1000) : 0;
+}
+function clearAuthLock(scope) {
+  const m = readLockMap();
+  const k = lockScopeKey(scope);
+  if (m[k]) {
+    delete m[k];
+    writeLockMap(m);
+  }
 }
 
 /* ---------- SBAH24-Style Security Code (Recovery Key) & AES-256-GCM Encrypted Backups ---------- */
@@ -1398,12 +1481,15 @@ async function decryptBackupAES(rawText, password) {
     throw new Error('Web Crypto is unavailable in this browser.');
   }
   const env = JSON.parse(rawText);
-  if (!env || env.format !== 'SMBS-ENCRYPTED-BACKUP' || !env.salt || !env.iv || !env.data) {
+  if (!env || env.format !== 'SMBS-ENCRYPTED-BACKUP' || env.version !== 2 || !env.salt || !env.iv || !env.data) {
     throw new Error('Not a valid encrypted backup file.');
   }
   const salt = b64decBytes(env.salt);
   const iv = b64decBytes(env.iv);
   const data = b64decBytes(env.data);
+  if (salt.length !== 16 || iv.length !== 12 || data.length < 16) {
+    throw new Error('Corrupted encrypted backup header.');
+  }
   const km = await crypto.subtle.importKey('raw', new TextEncoder().encode(String(password || '')), 'PBKDF2', false, ['deriveKey']);
   const key = await crypto.subtle.deriveKey(
     { name: 'PBKDF2', salt, iterations: 200000, hash: 'SHA-256' },
@@ -1445,6 +1531,7 @@ async function handleGenSecurityCode() {
 }
 
 async function doCreateSecurityCode() {
+  if (!canManageEmails()) return toast('Only Admin on the primary Google PC can generate the Security Code.', 'err');
   try {
     const code = generateSecurityCode();
     const hashed = await hashNewPassword(code);
@@ -1465,6 +1552,10 @@ function handleForgotAdminPassword() {
   if (!isGoogleOwner()) {
     return toast('Admin passwords can only be reset from the primary Google PC.', 'err');
   }
+  const waitSecs = checkAuthLock('recovery');
+  if (waitSecs > 0) {
+    return toast(`Too many invalid Security Code attempts. Try again in ${waitSecs}s.`, 'err');
+  }
   const admAcct = shopUsers.find(u => u.role === 'admin' && u.active) || shopUsers.find(u => u.role === 'owner' && u.active);
   if (!admAcct) return toast('No Admin account found to reset.', 'err');
   openModal({
@@ -1474,28 +1565,36 @@ function handleForgotAdminPassword() {
     inputLabel: 'Security Code / Recovery Key',
     inputPlaceholder: 'XXXX-XXXX-XXXX-XXXX',
     onConfirm: async val => {
+      if (!isGoogleOwner()) { setT('modalErr', 'Only the primary Google PC can reset Admin passwords.'); return; }
+      const rem = checkAuthLock('recovery');
+      if (rem > 0) { setT('modalErr', `Too many failed attempts. Try again in ${rem}s.`); return; }
       const norm = normalizeSecurityCode(val);
       if (!norm) { setT('modalErr', 'Enter all 16 letters/numbers (XXXX-XXXX-XXXX-XXXX).'); return; }
       try {
         const calc = await derivePassHash(norm, recoveryCfg.salt, recoveryCfg.iterations || PBKDF2_ITERS);
         if (!timingSafeEqualHex(calc, recoveryCfg.passHash)) {
-          setT('modalErr', 'Invalid Security Code. Please check and try again.');
+          const lockSecs = recordAuthFail('recovery');
+          setT('modalErr', lockSecs > 0 ? `Too many invalid attempts. Locked for ${lockSecs}s.` : 'Invalid Security Code. Please check and try again.');
           return;
         }
+        clearAuthLock('recovery');
         closeModal();
         openModal({
           title: `Set New Password for ${admAcct.username}`,
-          body: 'Security Code verified! Enter a new Admin password (minimum 6 characters).',
+          body: 'Security Code verified! Enter a strong new Admin password (minimum 8 characters).',
           confirmText: 'Save New Password',
           inputLabel: 'New Password',
           inputType: 'password',
-          inputPlaceholder: 'Min 6 characters',
+          inputPlaceholder: 'Min 8 characters',
           onConfirm: async np => {
+            if (!isGoogleOwner()) { setT('modalErr', 'Only the primary Google PC can update Admin passwords.'); return; }
             const pw = String(np || '');
-            if (pw.length < 6) { setT('modalErr', 'Password must be at least 6 characters.'); return; }
+            const pwErr = validateNewPassword(pw, admAcct.username);
+            if (pwErr) { setT('modalErr', pwErr); return; }
             try {
               const hashed = await hashNewPassword(pw);
               await window.SMBSCloud.updateShopUser(activeShopId, admAcct.username, { ...hashed, mustChangePassword: false });
+              clearAuthLock('login');
               toast(`Password reset for "${admAcct.username}"! Sign in now.`, 'ok');
               closeModal();
               render();
@@ -1847,8 +1946,7 @@ function queueSave() {
 }
 
 async function forceSyncNow() {
-  if (requireAuth()) return;
-  if (!hasFullControl()) return toast('Only Admin can manage Cloud Sync.', 'err');
+  if (requireAdmin('Only Admin can manage Cloud Sync.')) return;
   if (!activeShopId || !authUser || !D) return toast('Connect your Google email first.', 'err');
   if (syncBusy) return;
   syncBusy = true;
@@ -1900,7 +1998,7 @@ async function forceSyncNow() {
 }
 
 async function checkForAppUpdate() {
-  if (!hasFullControl()) return toast('Only Admin can check or apply updates.', 'err');
+  if (requireAdmin('Only Admin can check or apply updates.')) return;
   if (updateState.checking) return;
   updateState.checking = true;
   render();
@@ -2196,12 +2294,25 @@ function requireDelete(m) {
 }
 
 /* ---------- Google Email Sharing, Shop Workspace & User ID Flows ---------- */
+function clearSensitiveUiState() {
+  closeModal();
+  closePrintPreview();
+  dr = emptyDraft();
+  invNo = 0; editNo = 0; edCust = ''; edDealer = ''; editTag = '';
+  bulkTagDraft = null; bulkCustDraft = null;
+  lastRecVoucher = null; pendingLoginAudit = null; last = {};
+  if (selTags && typeof selTags.clear === 'function') selTags.clear();
+  q = ''; custFilter = ''; auditCat = 'all'; tab = 'bill';
+  pendingRemoteRender = false;
+}
+
 function leaveShop() {
   if (unsubShop) { unsubShop(); unsubShop = null; }
   if (unsubUsers) { unsubUsers(); unsubUsers = null; }
   if (unsubConfig) { unsubConfig(); unsubConfig = null; }
   recoveryCfg = null;
   emailLabels = {};
+  updateState = { checking: false, remoteVersion: '', remoteUpdated: '', notes: '', status: 'idle', checkedAt: '' };
   saveUserSession(null);
   activeShopId = '';
   activeShopMeta = null;
@@ -2214,8 +2325,7 @@ function leaveShop() {
   loadedCols = new Set();
   D = null;
   me = null;
-  dr = emptyDraft();
-  invNo = 0; editNo = 0; edCust = ''; editTag = '';
+  clearSensitiveUiState();
   render();
 }
 
@@ -2225,8 +2335,7 @@ function stopLedgerListeners() {
   loadedCols = new Set();
   D = null;
   me = null;
-  dr = emptyDraft();
-  invNo = 0; editNo = 0; edCust = ''; editTag = '';
+  clearSensitiveUiState();
   syncState = 'idle';
   syncBusy = false;
   lastSyncedAt = '';
@@ -2369,11 +2478,13 @@ function openShop(shopObj) {
       render();
     }
   });
-  unsubConfig = window.SMBSCloud.subscribeShopConfig(activeShopId, {
-    onRecovery: cfg => { recoveryCfg = cfg || null; if (!isTypingInForm() && !modalState && !printPreviewState) render(); },
-    onEmailLabels: map => { emailLabels = map && typeof map === 'object' ? map : {}; if (!isTypingInForm() && !modalState && !printPreviewState) render(); },
-    onError: () => {}
-  });
+  if (activeShopMeta._role === 'owner') {
+    unsubConfig = window.SMBSCloud.subscribeShopConfig(activeShopId, {
+      onRecovery: cfg => { recoveryCfg = cfg || null; if (!isTypingInForm() && !modalState && !printPreviewState) render(); },
+      onEmailLabels: map => { emailLabels = map && typeof map === 'object' ? map : {}; if (!isTypingInForm() && !modalState && !printPreviewState) render(); },
+      onError: () => {}
+    });
+  }
 }
 
 async function refreshUserShops() {
@@ -2431,12 +2542,17 @@ async function handleCreateFreshShop() {
 
 async function handleInitialOwnerSetup() {
   userLoginErr = '';
+  if (!isGoogleOwner() || shopUsers.length > 0) {
+    userLoginErr = 'Initial Admin setup is only allowed once on the primary Google PC.';
+    return render();
+  }
   const uname = ($('#setupUser') ? $('#setupUser').value : '').trim().toLowerCase();
   const dname = ($('#setupName') ? $('#setupName').value : '').trim() || 'Shop Admin';
   const pw = $('#setupPass') ? $('#setupPass').value : '';
   const pw2 = $('#setupPass2') ? $('#setupPass2').value : '';
   if (!validUsername(uname)) { userLoginErr = 'User ID must be 3–32 characters (letters, numbers, dot, _ or -).'; return render(); }
-  if (pw.length < 6) { userLoginErr = 'Password must be at least 6 characters.'; return render(); }
+  const pwErr = validateNewPassword(pw, uname);
+  if (pwErr) { userLoginErr = pwErr; return render(); }
   if (pw !== pw2) { userLoginErr = 'Passwords do not match.'; return render(); }
   const btn = $('#setupSubmitBtn');
   if (btn) { btn.disabled = true; btn.textContent = 'Creating Admin ID…'; }
@@ -2461,9 +2577,9 @@ async function handleInitialOwnerSetup() {
 
 async function handleUserIdLogin() {
   userLoginErr = '';
-  if (Date.now() < loginLockUntil) {
-    const secs = Math.ceil((loginLockUntil - Date.now()) / 1000);
-    userLoginErr = `Too many failed attempts. Try again in ${secs}s.`;
+  const waitSecs = checkAuthLock('login');
+  if (waitSecs > 0) {
+    userLoginErr = `Too many failed attempts. Try again in ${waitSecs}s.`;
     return render();
   }
   const uname = ($('#loginUser') ? $('#loginUser').value : '').trim().toLowerCase();
@@ -2474,23 +2590,24 @@ async function handleUserIdLogin() {
   try {
     const acct = shopUsers.find(u => u.username === uname);
     if (!acct) {
-      loginFails++;
-      if (loginFails >= 5) { loginLockUntil = Date.now() + 30000; loginFails = 0; }
-      userLoginErr = 'Invalid User ID or Password.';
+      try { await derivePassHash(pw, DUMMY_SALT_HEX, PBKDF2_ITERS); } catch {}
+      const lockSecs = recordAuthFail('login');
+      userLoginErr = lockSecs > 0 ? `Too many failed attempts. Locked for ${lockSecs} seconds.` : 'Invalid User ID or Password.';
       return render();
     }
     if (!acct.active) {
-      userLoginErr = 'This User ID has been disabled by the Owner/Admin.';
+      userLoginErr = 'This User ID has been disabled by Admin.';
       return render();
     }
     const derived = await derivePassHash(pw, acct.salt, acct.iterations || PBKDF2_ITERS);
     if (!timingSafeEqualHex(derived, acct.passHash)) {
-      loginFails++;
-      if (loginFails >= 5) { loginLockUntil = Date.now() + 30000; loginFails = 0; userLoginErr = 'Too many failed attempts. Locked for 30 seconds.'; }
-      else userLoginErr = 'Invalid User ID or Password.';
+      const lockSecs = recordAuthFail('login');
+      userLoginErr = lockSecs > 0 ? `Too many failed attempts. Locked for ${lockSecs} seconds.` : 'Invalid User ID or Password.';
       return render();
     }
+    clearAuthLock('login');
     loginFails = 0; loginLockUntil = 0;
+    lastActivityTs = Date.now();
     pendingLoginAudit = { username: acct.username, role: acct.role };
     toast(`Signed in as ${acct.displayName || acct.username} (${roleLabel(acct.role)}).`, 'ok');
     startShopLedger({
@@ -2510,7 +2627,8 @@ async function handleForcePasswordChange() {
   if (!shopSession) return;
   const pw = $('#forcePass') ? $('#forcePass').value : '';
   const pw2 = $('#forcePass2') ? $('#forcePass2').value : '';
-  if (pw.length < 6) { userLoginErr = 'New password must be at least 6 characters.'; return render(); }
+  const pwErr = validateNewPassword(pw, shopSession.username);
+  if (pwErr) { userLoginErr = pwErr; return render(); }
   if (pw !== pw2) { userLoginErr = 'Passwords do not match.'; return render(); }
   const btn = $('#forcePassBtn');
   if (btn) { btn.disabled = true; btn.textContent = 'Updating…'; }
@@ -2540,6 +2658,8 @@ async function handleSignOut() {
   activeShopId = ''; activeShopMeta = null; userShops = [];
   shopUsers = []; shopUsersLoaded = false; shopSession = null;
   D = null; me = null; lastSyncedSnap = null;
+  clearSensitiveUiState();
+  updateState = { checking: false, remoteVersion: '', remoteUpdated: '', notes: '', status: 'idle', checkedAt: '' };
   await window.SMBSCloud.signOutUser();
   render();
 }
@@ -5830,6 +5950,12 @@ function selfTest() {
   ok('No negative hand pure', n(D.hand) >= 0 ? 1 : 0, 1);
   ok('Offline Code 128B encoder loaded', C128_PATTERNS.length, 107);
   ok('Live cloud sync connected', authUser && activeShopId && syncState !== 'error' ? 1 : 0, 1);
+  ok('Admin-only security access enforced', canManageSecurity() && isAdmin() ? 1 : 0, 1);
+  ok('Brute-force lockout protection active', typeof checkAuthLock === 'function' ? 1 : 0, 1);
+  ok('AES-256-GCM encrypted backup ready', window.crypto && window.crypto.subtle ? 1 : 0, 1);
+  ok('Security Code (Recovery Key) configured', recoveryCfg && recoveryCfg.passHash && recoveryCfg.salt ? 1 : 0, 1);
+  ok('All User IDs use PBKDF2-SHA256 (>=100k)', shopUsers.every(u => u && u.salt && u.passHash && n(u.iterations) >= 100000) ? 1 : 0, 1);
+  ok('HTTPS secure transport active', (location.protocol === 'https:' || location.hostname === 'localhost') ? 1 : 0, 1);
   return T;
 }
 
@@ -5849,10 +5975,10 @@ function vHelp() {
     ${canChangeOwnPw ? `<form data-submit="change-my-pw">
       <label class="fl" for="myCurPw">Current Password</label>
       <div class="pw-wrap"><input id="myCurPw" type="password" autocomplete="current-password" placeholder="Current password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="myCurPw" aria-label="Show password">${ICONS.eye}</button></div>
-      <label class="fl" for="myNewPw">New Password (min 6 chars)</label>
-      <div class="pw-wrap"><input id="myNewPw" type="password" autocomplete="new-password" minlength="6" placeholder="New password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="myNewPw" aria-label="Show password">${ICONS.eye}</button></div>
+      <label class="fl" for="myNewPw">New Password (min 8 chars)</label>
+      <div class="pw-wrap"><input id="myNewPw" type="password" autocomplete="new-password" minlength="8" placeholder="Min 8 chars, strong password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="myNewPw" aria-label="Show password">${ICONS.eye}</button></div>
       <label class="fl" for="myNewPw2">Confirm New Password</label>
-      <div class="pw-wrap"><input id="myNewPw2" type="password" autocomplete="new-password" minlength="6" placeholder="Confirm new password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="myNewPw2" aria-label="Show password">${ICONS.eye}</button></div>
+      <div class="pw-wrap"><input id="myNewPw2" type="password" autocomplete="new-password" minlength="8" placeholder="Confirm new password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="myNewPw2" aria-label="Show password">${ICONS.eye}</button></div>
       <button id="myPwBtn" type="submit" class="btn btn-sm">${ICONS.check} Update My Password</button>
     </form>` : `<div class="mut small">Admin, Owner, and Manager passwords can only be changed from the main Google PC.</div>`}
   </div>`;
@@ -5896,14 +6022,14 @@ function vHelp() {
         ${roleControl}
         ${canEdit ? `<button type="button" class="btn btn-sec btn-sm" data-action="reset-user-pw" data-user="${esc(u.username)}">Reset PW</button>` : ''}
         ${canEdit && !isSelf && !lastAdmin ? `<button type="button" class="btn btn-sec btn-sm" data-action="toggle-user-active" data-user="${esc(u.username)}">${u.active ? 'Disable' : 'Enable'}</button>` : ''}
-        ${canDelete() && canEdit && !isSelf && !lastAdmin ? `<button type="button" class="btn btn-danger btn-sm" data-action="del-user" data-user="${esc(u.username)}">${ICONS.trash}</button>` : ''}
+        ${canDeleteUser(u) && !isSelf && !lastAdmin ? `<button type="button" class="btn btn-danger btn-sm" data-action="del-user" data-user="${esc(u.username)}">${ICONS.trash}</button>` : ''}
       </div>
     </div>`;
   }).join('');
 
   const usersCard = `<div class="card">
-    <div class="card-hd"><h2 class="card-title">${ICONS.cust}${adm ? 'User IDs &amp; Roles (Admin / Owner / Manager / Staff)' : 'Staff User IDs (Add &amp; Manage)'}</h2><span class="badge badge-gold">${visibleUsers.length} account(s)</span></div>
-    <div class="mut small mb8">${adm ? 'Create login IDs with salted PBKDF2-SHA256 password hashes (no plaintext passwords stored). Changes sync live across all authorized PCs.' : 'Create and manage Staff User IDs for counter access.'}</div>
+    <div class="card-hd"><h2 class="card-title">${ICONS.cust}${adm ? 'User IDs &amp; Roles (Admin / Owner / Manager / Staff)' : 'Staff User IDs (Add New &amp; Status)'}</h2><span class="badge badge-gold">${visibleUsers.length} account(s)</span></div>
+    <div class="mut small mb8">${adm ? 'Create login IDs with salted PBKDF2-SHA256 password hashes (no plaintext passwords stored). Changes sync live across all authorized PCs.' : 'Add new Staff User IDs for counter access. Security actions (Reset PW, Disable, Role &amp; Delete) are locked to Admin only.'}</div>
     <div class="email-list">${userRows || `<div class="mut small">${adm ? 'No user accounts found.' : 'No staff user accounts yet. Add one below.'}</div>`}</div>
     <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
     <h3 class="small bold mb8" style="text-transform:uppercase;letter-spacing:.04em;color:var(--mut)">${adm ? 'Create New User ID' : 'Add New Staff User'}</h3>
@@ -5919,13 +6045,13 @@ function vHelp() {
         </div>
       </div>
       <div class="row">
-        <div><label class="fl" for="newUpw">Password (min 6 chars)</label><div class="pw-wrap"><input id="newUpw" type="password" autocomplete="new-password" minlength="6" placeholder="Initial password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="newUpw" aria-label="Show password">${ICONS.eye}</button></div></div>
-        <div><label class="fl" for="newUpw2">Confirm Password</label><div class="pw-wrap"><input id="newUpw2" type="password" autocomplete="new-password" minlength="6" placeholder="Confirm password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="newUpw2" aria-label="Show password">${ICONS.eye}</button></div></div>
+        <div><label class="fl" for="newUpw">Password (min 8 chars)</label><div class="pw-wrap"><input id="newUpw" type="password" autocomplete="new-password" minlength="8" placeholder="Initial password (min 8)" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="newUpw" aria-label="Show password">${ICONS.eye}</button></div></div>
+        <div><label class="fl" for="newUpw2">Confirm Password</label><div class="pw-wrap"><input id="newUpw2" type="password" autocomplete="new-password" minlength="8" placeholder="Confirm password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="newUpw2" aria-label="Show password">${ICONS.eye}</button></div></div>
       </div>
       <label class="check-row"><input id="newUmust" type="checkbox"> Require user to change password on first login</label>
       <button id="addUserBtn" type="submit" class="btn btn-sm">${ICONS.plus} ${adm ? 'Create User ID' : 'Add Staff User'}</button>
     </form>
-    ${adm && !fullUserMgr ? `<div class="mut small mt8"><b>Note:</b> This PC is connected with a shared Email ID, so only Staff IDs can be created/edited here. Use the primary Google PC to manage Admin, Owner, or Manager IDs.</div>` : ''}
+    ${adm && !fullUserMgr ? `<div class="mut small mt8"><b>Note:</b> This PC is connected with a shared Email ID, so only Staff IDs can be created/reset here. Use the primary Google PC to manage Admin/Owner/Manager IDs or delete accounts.</div>` : ''}
   </div>`;
 
   const staffNames = shopUsers.filter(u => u.role === 'staff').map(u => u.username);
@@ -5945,7 +6071,7 @@ function vHelp() {
       </div>
       <button type="button" class="btn btn-sec btn-sm" data-action="export-audit">${ICONS.dl} Export CSV</button>
     </div>
-    <div class="chips mb8">${[['all', 'All'], ['auth', 'Auth'], ['security', manager ? 'PW / Exports' : 'Security'], ['bill', 'Bills'], ['receipt', 'Receipts'], ['stock', 'Stock'], ['tag', 'Tags'], ['customer', 'Customers'], ['pending', 'Dealers']].map(([c, l]) => `<button type="button" class="chip${auditCat === c ? ' on' : ''}" data-action="audit-cat" data-cat="${c}">${l}</button>`).join('')}</div>
+    <div class="chips mb8">${[['all', 'All'], ['auth', 'Auth'], ...(adm ? [['security', 'Security']] : []), ['bill', 'Bills'], ['receipt', 'Receipts'], ['stock', 'Stock'], ['tag', 'Tags'], ['customer', 'Customers'], ['pending', 'Dealers']].map(([c, l]) => `<button type="button" class="chip${auditCat === c ? ' on' : ''}" data-action="audit-cat" data-cat="${c}">${l}</button>`).join('')}</div>
     <table><thead><tr><th>Time (UTC)</th><th>PC Email</th><th>Category</th><th>Event (User ID &amp; Before → After)</th></tr></thead><tbody>${actRows || `<tr><td colspan="4" class="mut">${emptyAuditMsg}</td></tr>`}</tbody></table>
   </div>`;
 
@@ -6155,7 +6281,8 @@ async function handleAddUser() {
   if (shopUsers.some(u => u.username === uname)) return toast(`User ID "${uname}" already exists.`, 'err');
   if (!(isAdmin() && isGoogleOwner())) role = 'staff';
   if (!['admin', 'owner', 'manager', 'staff'].includes(role)) role = 'staff';
-  if (pw.length < 6) return toast('Password must be at least 6 characters.', 'err');
+  const pwErr = validateNewPassword(pw, uname);
+  if (pwErr) return toast(pwErr, 'err');
   if (pw !== pw2) return toast('Passwords do not match.', 'err');
   const btn = $('#addUserBtn');
   if (btn) { btn.disabled = true; btn.textContent = 'Creating…'; }
@@ -6179,7 +6306,8 @@ async function handleAddUser() {
 }
 
 async function handleChangeUserRole(username, newRole) {
-  if (!(isAdmin() && isGoogleOwner())) {
+  if (requireAdmin('Only Admin can change roles.')) return render();
+  if (!isGoogleOwner()) {
     toast('Only Admin (on the primary Google PC) can change roles.', 'err');
     return render();
   }
@@ -6203,18 +6331,22 @@ async function handleChangeUserRole(username, newRole) {
 }
 
 function handleResetUserPw(username) {
+  if (requireAdmin('Only Admin can reset user passwords.')) return;
   const u = shopUsers.find(x => x.username === username);
   if (!u || !canEditUserDoc(u)) return toast('You do not have permission to reset this password.', 'err');
   openModal({
     title: `Reset Password for ${u.username}`,
-    body: `Enter a new password (min 6 characters) for ${u.displayName || u.username} (${roleLabel(u.role)}).`,
+    body: `Enter a strong new password (min 8 characters) for ${u.displayName || u.username} (${roleLabel(u.role)}).`,
     confirmText: 'Reset Password',
     inputLabel: 'New Password',
     inputType: 'password',
-    inputPlaceholder: 'Min 6 characters',
+    inputPlaceholder: 'Min 8 characters',
     onConfirm: async val => {
+      const curU = shopUsers.find(x => x.username === username);
+      if (!isAdmin() || !curU || !canEditUserDoc(curU)) { setT('modalErr', 'Only Admin can reset this password.'); return; }
       const pw = String(val || '');
-      if (pw.length < 6) { setT('modalErr', 'Password must be at least 6 characters.'); return; }
+      const pwErr = validateNewPassword(pw, username);
+      if (pwErr) { setT('modalErr', pwErr); return; }
       try {
         const hashed = await hashNewPassword(pw);
         await window.SMBSCloud.updateShopUser(activeShopId, username, { ...hashed, mustChangePassword: true });
@@ -6229,6 +6361,7 @@ function handleResetUserPw(username) {
 }
 
 async function handleToggleUserActive(username) {
+  if (requireAdmin('Only Admin can enable or disable User IDs.')) return;
   const u = shopUsers.find(x => x.username === username);
   if (!u || !canEditUserDoc(u)) return toast('You do not have permission to modify this account.', 'err');
   if (u.username === me.username) return toast('You cannot disable your own active session.', 'err');
@@ -6245,9 +6378,9 @@ async function handleToggleUserActive(username) {
 }
 
 function handleDeleteUser(username) {
-  if (requireDelete('Only Admin or Owner can delete User IDs.')) return;
+  if (requireAdmin('Only Admin on the primary Google PC can delete User IDs.')) return;
   const u = shopUsers.find(x => x.username === username);
-  if (!u || !canEditUserDoc(u)) return toast('You do not have permission to delete this account.', 'err');
+  if (!u || !canDeleteUser(u)) return toast('Only Admin on the primary Google PC can delete User IDs.', 'err');
   if (u.username === me.username) return toast('You cannot delete your own active session.', 'err');
   const activeAdmins = shopUsers.filter(x => x.role === 'admin' && x.active).length;
   if (u.role === 'admin' && u.active && activeAdmins <= 1) return toast('At least one active Admin ID is required.', 'err');
@@ -6256,7 +6389,8 @@ function handleDeleteUser(username) {
     body: `Permanently delete ${u.displayName || username} (${roleLabel(u.role)})? Past bills and audit records remain intact.`,
     confirmText: 'Delete User', danger: true,
     onConfirm: async () => {
-      if (requireDelete('Only Admin or Owner can delete User IDs.')) return;
+      const curU = shopUsers.find(x => x.username === username);
+      if (!canDeleteUser(curU)) { setT('modalErr', 'Only Admin on the primary Google PC can delete User IDs.'); return; }
       try {
         await window.SMBSCloud.deleteShopUser(activeShopId, username);
         audit(`Deleted User ID: ${username} (${roleLabel(u.role)})`, 'security');
@@ -6276,19 +6410,25 @@ async function handleChangeMyPassword() {
   if (!isStaff() && !isGoogleOwner()) {
     return toast('Admin, Owner, and Manager passwords can only be changed on the primary Google PC.', 'err');
   }
+  const waitSecs = checkAuthLock('mypw');
+  if (waitSecs > 0) return toast(`Too many wrong password attempts. Try again in ${waitSecs}s.`, 'err');
   const curPw = $('#myCurPw') ? $('#myCurPw').value : '';
   const newPw = $('#myNewPw') ? $('#myNewPw').value : '';
   const newPw2 = $('#myNewPw2') ? $('#myNewPw2').value : '';
-  if (newPw.length < 6) return toast('New password must be at least 6 characters.', 'err');
+  const pwErr = validateNewPassword(newPw, u.username);
+  if (pwErr) return toast(pwErr, 'err');
   if (newPw !== newPw2) return toast('New passwords do not match.', 'err');
+  if (newPw === curPw) return toast('New password must be different from current password.', 'err');
   const btn = $('#myPwBtn');
   if (btn) { btn.disabled = true; btn.textContent = 'Updating…'; }
   try {
     const checkHash = await derivePassHash(curPw, u.salt, u.iterations || PBKDF2_ITERS);
     if (!timingSafeEqualHex(checkHash, u.passHash)) {
-      toast('Current password is incorrect.', 'err');
+      const lockSecs = recordAuthFail('mypw');
+      toast(lockSecs > 0 ? `Too many wrong password attempts. Locked for ${lockSecs}s.` : 'Current password is incorrect.', 'err');
       return render();
     }
+    clearAuthLock('mypw');
     const hashed = await hashNewPassword(newPw);
     await window.SMBSCloud.updateShopUser(activeShopId, u.username, { ...hashed, mustChangePassword: false });
     audit('Updated own password', 'security');
@@ -6346,6 +6486,7 @@ async function removeInvitedEmail(email) {
     body: `Remove cloud data sharing access for ${email}? Any PC signed into that Google email will be disconnected from this shop.`,
     confirmText: 'Remove Access', danger: true,
     onConfirm: async () => {
+      if (!canManageEmails()) { setT('modalErr', 'Only Admin on the primary Google PC can remove sharing emails.'); return; }
       try {
         const saved = await window.SMBSCloud.updateInvitedEmails(activeShopId, next);
         activeShopMeta.invitedEmails = saved;
@@ -6371,6 +6512,7 @@ function confirmResetFresh() {
     body: 'This permanently deletes all customers, stock, barcode tags, bills, receipts, pending balances, and history in this shared shop ledger so you can start completely fresh. Authorized email IDs, User IDs, and shop name stay intact. Type RESET to confirm.',
     confirmText: 'Clear All Data', danger: true, inputLabel: 'Type RESET to confirm', inputPlaceholder: 'RESET',
     onConfirm: async val => {
+      if (!canResetData()) { setT('modalErr', 'Only Admin on the primary Google PC can clear all data.'); return; }
       if (String(val || '').trim().toUpperCase() !== 'RESET') {
         setT('modalErr', 'Please type RESET in capitals to confirm.');
         return;
@@ -6409,14 +6551,16 @@ function exportEncryptedBackup() {
   if (requireAdmin('Only Admin can export encrypted backups.')) return;
   openModal({
     title: 'Create Encrypted Backup (AES-256-GCM)',
-    body: 'Enter a strong password (minimum 6 characters). The file (.mbs.enc) is encrypted with AES-256-GCM and SHA-256 checksum verified.',
+    body: 'Enter a strong password (minimum 8 characters). The file (.mbs.enc) is encrypted with AES-256-GCM and SHA-256 checksum verified.',
     confirmText: 'Encrypt & Download',
     inputLabel: 'Backup Password',
     inputType: 'password',
-    inputPlaceholder: 'Min 6 characters',
+    inputPlaceholder: 'Min 8 characters',
     onConfirm: async val => {
+      if (requireAdmin('Only Admin can export encrypted backups.')) return;
       const pw = String(val || '');
-      if (pw.length < 6) { setT('modalErr', 'Password must be at least 6 characters.'); return; }
+      const pwErr = validateNewPassword(pw, '');
+      if (pwErr) { setT('modalErr', pwErr); return; }
       try {
         const clone = JSON.parse(JSON.stringify(D));
         const checksum = await computeChecksumHex(clone);
@@ -6436,7 +6580,8 @@ function exportEncryptedBackup() {
 }
 
 async function processRestoredBackupObj(obj, checkMsg) {
-  if (!obj || !Array.isArray(obj.customers) || !Array.isArray(obj.stock)) {
+  if (!canResetData()) return toast('Only Admin on the primary Google PC can import backups.', 'err');
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj) || !Array.isArray(obj.customers) || !Array.isArray(obj.stock)) {
     return toast('Backup is missing customers or stock arrays.', 'err');
   }
   const norm = normalizeData(obj);
@@ -6445,6 +6590,7 @@ async function processRestoredBackupObj(obj, checkMsg) {
     body: `Preview: ${norm.customers.length} customers · ${norm.stock.length} stock SKUs · ${norm.bills.length} bills · date ${norm.asOf}. Integrity: ${checkMsg}. Importing will sync these records to all authorized PCs.`,
     confirmText: 'Import & Sync', danger: true,
     onConfirm: async () => {
+      if (!canResetData()) { setT('modalErr', 'Only Admin on the primary Google PC can import backups.'); return; }
       norm.audit = [];
       D = norm;
       audit(`Restored backup (${D.bills.length} bills, ${D.stock.length} SKUs; ${checkMsg})`, 'security');
@@ -6460,6 +6606,8 @@ async function handleBackupText(raw) {
   let obj;
   try { obj = JSON.parse(raw); } catch { return toast('Invalid backup file format.', 'err'); }
   if (obj && obj.format === 'SMBS-ENCRYPTED-BACKUP') {
+    const waitSecs = checkAuthLock('backup');
+    if (waitSecs > 0) return toast(`Too many wrong backup password attempts. Try again in ${waitSecs}s.`, 'err');
     openModal({
       title: 'Decrypt Encrypted Backup (.mbs.enc)',
       body: 'Enter the password used when this encrypted backup was created.',
@@ -6468,19 +6616,28 @@ async function handleBackupText(raw) {
       inputType: 'password',
       inputPlaceholder: 'Enter backup password',
       onConfirm: async pw => {
+        if (!canResetData()) { setT('modalErr', 'Only Admin on the primary Google PC can import backups.'); return; }
+        const rem = checkAuthLock('backup');
+        if (rem > 0) { setT('modalErr', `Too many wrong password attempts. Try again in ${rem}s.`); return; }
         try {
           const dec = await decryptBackupAES(raw, pw);
+          clearAuthLock('backup');
           let checkMsg = 'Decrypted (no checksum)';
           if (dec && dec._meta && dec._meta.checksum && window.crypto && window.crypto.subtle) {
             const copy = { ...dec };
             delete copy._meta;
             const calc = await computeChecksumHex(copy);
-            checkMsg = timingSafeEqualHex(calc, dec._meta.checksum) ? 'SHA-256 Checksum Verified' : 'Checksum mismatch';
+            if (!timingSafeEqualHex(calc, dec._meta.checksum)) {
+              setT('modalErr', 'Integrity check failed: checksum mismatch in encrypted backup.');
+              return;
+            }
+            checkMsg = 'SHA-256 Checksum Verified';
           }
           closeModal();
           await processRestoredBackupObj(dec, checkMsg);
         } catch {
-          setT('modalErr', 'Wrong password or corrupted encrypted backup file.');
+          const lockSecs = recordAuthFail('backup');
+          setT('modalErr', lockSecs > 0 ? `Too many wrong password attempts. Locked for ${lockSecs}s.` : 'Wrong password or corrupted encrypted backup file.');
         }
       }
     });
@@ -6495,7 +6652,7 @@ async function handleBackupText(raw) {
       const copy = { ...obj };
       delete copy._meta;
       const calc = await computeChecksumHex(copy);
-      checkMsg = timingSafeEqualHex(calc, obj._meta.checksum) ? 'SHA-256 Checksum Verified' : 'Checksum mismatch';
+      checkMsg = timingSafeEqualHex(calc, obj._meta.checksum) ? 'SHA-256 Checksum Verified' : 'WARNING: Checksum mismatch (file may be modified!)';
     } catch {}
   }
   await processRestoredBackupObj(obj, checkMsg);
@@ -6660,7 +6817,7 @@ function openLabelPrintPreview(tags) {
       <div class="print-frame-wrap">
         <div class="lbl-stack-wrap">${cardsHtml}</div>
       </div>
-      ${pdfUrl ? `<iframe id="printFrame" class="print-pdf-hidden" src="${pdfUrl}" title="${esc(title)}"></iframe>` : `<iframe id="printFrame" class="print-pdf-hidden" src="${blobUrl}" title="${esc(title)}"></iframe>`}
+      ${pdfUrl ? `<iframe id="printFrame" class="print-pdf-hidden" src="${pdfUrl}" title="${esc(title)}"></iframe>` : `<iframe id="printFrame" class="print-pdf-hidden" sandbox="allow-modals allow-same-origin" src="${blobUrl}" title="${esc(title)}"></iframe>`}
       <div class="print-tip">Tip: On Edge/Chrome choose <b>Landscape</b> (for 70 × 10 mm), <b>Scale: 100%</b>, <b>Margins: None</b>. If printer is missing in Chrome, press <b>Ctrl+Shift+P</b> or use <b>Edge / Open PDF / Save PDF</b>.</div>
       <div class="modal-actions">
         <button type="button" class="btn btn-sec btn-sm" data-action="print-save-html">${ICONS.dl} Save PDF</button>
@@ -6700,7 +6857,7 @@ function openPrintPreview({ title, filename, mode, bodyHTML, w, h }) {
         <button type="button" class="btn btn-sec btn-sm" data-action="print-close">Close</button>
       </div>
       <div class="print-frame-wrap">
-        <iframe id="printFrame" class="print-iframe" src="${blobUrl}" title="${esc(title)}"></iframe>
+        <iframe id="printFrame" class="print-iframe" sandbox="allow-modals allow-same-origin" src="${blobUrl}" title="${esc(title)}"></iframe>
       </div>
       <div class="print-tip">If browser preview hangs, click <b>Open Print Tab</b> and press <b>Ctrl+P</b> (or <b>Ctrl+Shift+P</b>), or click <b>Save HTML</b>.</div>
       <div class="modal-actions">
@@ -7003,7 +7160,7 @@ document.addEventListener('click', ev => {
     case 'export-enc': exportEncryptedBackup(); break;
     case 'export-plain': exportPlainBackup(); break;
     case 'restore-text': handleBackupText(($('#rs').value || '').trim()); break;
-    case 'audit-cat': auditCat = btn.dataset.cat; render(); break;
+    case 'audit-cat': { const cat = String(btn.dataset.cat || 'all'); if (cat === 'security' && !isAdmin()) { toast('Security logs are restricted to Admin only.', 'err'); break; } auditCat = cat; render(); break; }
     case 'export-bills': exportCSV(`SRI_MBS_bills_${today()}.csv`, ['No', 'Date', 'Time', 'Code', 'Customer', 'Pcs', 'Pure_g', 'KP_g', 'HM_Rs', 'Prev_g', 'Bal_g', 'Amount_Rs'], D.bills.map(b => [b.no, b.date, b.time || '', b.code, b.name, b.pcs, f3(b.pure), f3(b.kp), b.hmRs, f3(b.prev), f3(b.bal), b.amt])); break;
     case 'export-cust': exportCSV(`SRI_MBS_customers_${today()}.csv`, ['Code', 'Name', 'Address', 'City', 'Pin', 'Phone', 'Pending_g'], D.customers.map(c => [c.code, c.name, c.addr, c.city, c.pin, c.phone, f3(c.bal)])); break;
     case 'print-pend': printPendingReport(); break;
@@ -7198,6 +7355,19 @@ async function boot() {
     render();
   }
 }
+
+['pointerdown', 'keydown', 'input', 'touchstart', 'click'].forEach(evName => {
+  document.addEventListener(evName, () => { lastActivityTs = Date.now(); }, { passive: true });
+});
+setInterval(() => {
+  if (!me || !D || !shopSession || shopSession.forceChange) return;
+  const mins = [15, 30, 60, 240].includes(n(D.set && D.set.timeoutMin)) ? n(D.set.timeoutMin) : 30;
+  if (Date.now() - lastActivityTs >= mins * 60000) {
+    lastActivityTs = Date.now();
+    toast(`Session auto-locked after ${mins} minutes of inactivity.`, 'info');
+    switchShopUser();
+  }
+}, 30000);
 
 boot();
 

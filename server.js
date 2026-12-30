@@ -29,7 +29,7 @@ function readPublicConfig() {
   }
 }
 
-const CSP = [
+const CSP_DIRECTIVES = [
   "default-src 'none'",
   "script-src 'self' https://apis.google.com https://www.gstatic.com",
   "style-src 'self' 'unsafe-inline'",
@@ -42,8 +42,11 @@ const CSP = [
   "worker-src 'self'",
   "object-src 'none'",
   "base-uri 'none'",
-  "form-action 'self'"
-].join('; ');
+  "form-action 'self'",
+  "frame-ancestors 'self'"
+];
+if (process.env.K_SERVICE) CSP_DIRECTIVES.push('upgrade-insecure-requests');
+const CSP = CSP_DIRECTIVES.join('; ');
 
 function setSecurityHeaders(res) {
   res.setHeader('Content-Security-Policy', CSP);
@@ -51,11 +54,18 @@ function setSecurityHeaders(res) {
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()');
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+  if (process.env.K_SERVICE) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
 }
 
 function sendFile(res, filePath, contentType, cacheControl) {
   fs.readFile(filePath, (err, buf) => {
     if (err) {
+      setSecurityHeaders(res);
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not found');
       return;
@@ -69,16 +79,26 @@ function sendFile(res, filePath, contentType, cacheControl) {
 }
 
 const server = http.createServer((req, res) => {
-  const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  let reqUrl;
+  try {
+    reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  } catch {
+    setSecurityHeaders(res);
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Bad request');
+    return;
+  }
   const p = reqUrl.pathname;
 
   if (req.method !== 'GET' && req.method !== 'HEAD') {
+    setSecurityHeaders(res);
     res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Method not allowed');
     return;
   }
 
   if (p === '/healthz') {
+    setSecurityHeaders(res);
     res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('ok');
     return;
@@ -138,6 +158,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  setSecurityHeaders(res);
   res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
   res.end('Not found');
 });
