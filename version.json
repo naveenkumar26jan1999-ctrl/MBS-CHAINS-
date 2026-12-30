@@ -1,5 +1,5 @@
 {
-  "version": "2.15.0",
+  "version": "2.16.0",
   "updated": "2026-12-30",
-  "notes": "Restrict all Delete actions strictly to Admin and Owner only (hidden and blocked for Manager and Staff); align Daily Report summary table to Stock Report's 4-column layout (Yesterday, Added, Sold, Reddish, Today)"
+  "notes": "Add Pure Balance, Pending & Profit Reconciliation (Physical + Hand, After Paying We Owe, Yesterday vs Today Net Profit) to Stock & Daily Reports; add Holders breakdown (They Owe Us / We Owe Them) to Daily Report; add Print Holders & Pending report in Pending Accounts & Dealers"
 }

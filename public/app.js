@@ -1184,7 +1184,7 @@ let loginFails = 0;
 let loginLockUntil = 0;
 const SESSION_KEY = 'SMBS_USER_SESSION_V1';
 const PBKDF2_ITERS = 150000;
-const APP_VERSION = '2.15.0';
+const APP_VERSION = '2.16.0';
 const APP_UPDATED = '2026-12-30';
 let pendingLoginAudit = null;
 let bulkTagDraft = null;
@@ -3624,15 +3624,21 @@ function vPend() {
     <td class="num bold ${cls(x.bal)}">${f3(x.bal)}</td>
     <td class="num"><button type="button" class="btn btn-sec btn-sm" data-action="pick-dealer-ed" data-idx="${i}">Edit</button></td>
   </tr>`).join('');
+  const liveStkPure = round3(D.stock.reduce((a, s) => a + bw(s) * n(s.j), 0));
+  const afterWeOwe = round3(liveStkPure + Math.max(0, n(D.hand)) - weNow);
   return `<div class="page-head">
     <div><h1 class="page-title">Pending Accounts &amp; Dealers</h1><p class="page-sub">Yesterday baseline: ${esc(D.asOf)} · ${active.length} active balance(s) · ${D.pending.length} dealer(s)</p></div>
-    <button type="button" class="btn btn-sec btn-sm" data-action="export-pend">${ICONS.dl} Export CSV</button>
+    <div class="flex" style="flex-wrap:wrap;gap:6px">
+      <button type="button" class="btn btn-gold btn-sm" data-action="print-pend">${ICONS.print} Print Holders &amp; Pending</button>
+      <button type="button" class="btn btn-sec btn-sm" data-action="export-pend">${ICONS.dl} Export CSV</button>
+    </div>
   </div>
   <div class="kpi-grid">
     <div class="kpi pos-top"><div class="kpi-label">They Owe Us</div><div class="kpi-val pos">${f3(theyNow)} g</div><div class="kpi-sub">Yesterday ${f3(theyY)} g</div></div>
     <div class="kpi neg-top"><div class="kpi-label">We Owe Them</div><div class="kpi-val neg">${f3(weNow)} g</div><div class="kpi-sub">Yesterday ${f3(weY)} g</div></div>
-    <div class="kpi gold"><div class="kpi-label">Net Pending</div><div class="kpi-val ${cls(theyNow - weNow)}">${f3(theyNow - weNow)} g</div><div class="kpi-sub">They minus we</div></div>
-    <div class="kpi"><div class="kpi-label">Hand Pure in Shop</div><div class="kpi-val">${f3(D.hand || 0)} g</div><div class="kpi-sub">Available for return · <button type="button" class="table-link small" data-action="go" data-tab="rec">Add / Adjust</button></div></div>
+    <div class="kpi gold"><div class="kpi-label">Net Pending</div><div class="kpi-val ${cls(theyNow - weNow)}">${signedPure(theyNow - weNow)} g</div><div class="kpi-sub">They minus we</div></div>
+    <div class="kpi"><div class="kpi-label">Hand Pure in Shop</div><div class="kpi-val">${f3(D.hand || 0)} g</div><div class="kpi-sub">Available · <button type="button" class="table-link small" data-action="go" data-tab="rec">Add / Adjust</button></div></div>
+    <div class="kpi ${afterWeOwe >= 0 ? 'pos-top' : 'neg-top'}"><div class="kpi-label">After Paying We Owe</div><div class="kpi-val ${cls(afterWeOwe)}">${signedPure(afterWeOwe)} g</div><div class="kpi-sub">Stock ${f3(liveStkPure)} + Hand − We Owe</div></div>
   </div>
   <div class="grid-2">
     <div class="card card-gold">
@@ -4403,7 +4409,14 @@ function groupsOf(targetDate) {
   });
   return Object.values(G);
 }
-const pendTotals = () => { const H = D.customers.concat(D.pending); return { pendY: H.reduce((a, h) => a + n(h.yb), 0), pendT: H.reduce((a, h) => a + n(h.bal), 0) }; };
+const pendTotals = () => {
+  const H = D.customers.concat(D.pending);
+  const theyY = H.reduce((a, h) => a + Math.max(0, n(h.yb)), 0);
+  const weY = H.reduce((a, h) => a + Math.max(0, -n(h.yb)), 0);
+  const theyT = H.reduce((a, h) => a + Math.max(0, n(h.bal)), 0);
+  const weT = H.reduce((a, h) => a + Math.max(0, -n(h.bal)), 0);
+  return { pendY: theyY - weY, pendT: theyT - weT, theyY, weY, theyT, weT };
+};
 const snapDay = () => { D.hist = D.hist || {}; D.hist[D.asOf] = Object.assign({ groups: groupsOf(D.asOf) }, pendTotals()); };
 function dayData(d) {
   const dt = dateOk(d) ? d : today();
@@ -4413,6 +4426,146 @@ function dayData(d) {
 }
 const sumG = (gs, k) => gs.reduce((a, g) => a + n(g[k]), 0);
 const sumBProf = bills => bills.reduce((a, b) => a + n(b.prof), 0);
+
+function handRowDelta(r) {
+  const lbl = String((r && r[2]) || '');
+  if (/^Metal /i.test(lbl) || /^Return /i.test(lbl)) return -n(r[3]);
+  if (/^Hand pure /i.test(lbl)) return n(r[3]);
+  return 0;
+}
+function handDeltaOn(dt) {
+  return round3((D.rec || []).reduce((a, r) => (r && r[0] === dt ? a + handRowDelta(r) : a), 0));
+}
+function pureReconcile(targetDate, dd) {
+  const dt = dateOk(targetDate) ? targetDate : today();
+  const T = dd && Array.isArray(dd.groups) ? dd.groups : [];
+  const yp = round3(sumG(T, 'yp')), tp = round3(sumG(T, 'tp'));
+  const pt = pendTotals();
+  const pendY = dd && dd.pendY !== undefined ? round3(n(dd.pendY)) : round3(pt.pendY);
+  const pendT = dd && dd.pendT !== undefined ? round3(n(dd.pendT)) : round3(pt.pendT);
+  const theyY = dd && dd.theyY !== undefined ? round3(n(dd.theyY)) : round3(pt.theyY);
+  const weY = dd && dd.weY !== undefined ? round3(n(dd.weY)) : round3(pt.weY);
+  const theyT = dd && dd.theyT !== undefined ? round3(n(dd.theyT)) : round3(pt.theyT);
+  const weT = dd && dd.weT !== undefined ? round3(n(dd.weT)) : round3(pt.weT);
+  const handAfter = round3((D.rec || []).reduce((a, r) => (r && r[0] > dt ? a + handRowDelta(r) : a), 0));
+  const handT = round3(Math.max(0, n(D.hand) - handAfter));
+  const handY = round3(Math.max(0, handT - handDeltaOn(dt)));
+  const physY = round3(yp + handY);
+  const physT = round3(tp + handT);
+  const afterWeOweY = round3(physY - weY);
+  const afterWeOweT = round3(physT - weT);
+  const netY = round3(physY + pendY);
+  const netT = round3(physT + pendT);
+  const netProfit = round3(netT - netY);
+  const stockPureDiff = round3(tp - yp);
+  return {
+    yp, tp, handY, handT, physY, physT,
+    pendY, pendT, theyY, weY, theyT, weT,
+    afterWeOweY, afterWeOweT,
+    netY, netT, netProfit, stockPureDiff
+  };
+}
+function signedPure(v) {
+  const x = round3(n(v));
+  if (Math.abs(x) < 1e-6) return '0.000';
+  return (x > 0 ? '+' : '−') + f3(Math.abs(x));
+}
+function pureReconcileCardHTML(rec, dt, bills) {
+  const own = canSeeProfit();
+  const rate = n(SET().rate);
+  const billProf = bills && bills.length ? round3(sumBProf(bills)) : 0;
+  return `<div class="card wrap">
+    <div class="card-hd">
+      <h2 class="card-title">Pure Balance, Pending &amp; Profit Reconciliation · ${esc(dt)}</h2>
+      <span class="badge ${rec.afterWeOweT >= 0 ? 'badge-pos' : 'badge-neg'}">After Paying We Owe: ${signedPure(rec.afterWeOweT)} g</span>
+    </div>
+    <table>
+      <thead><tr><th>Account / Balance Line</th><th class="num">Yesterday g</th><th class="num">Today g</th><th class="num">Change g</th></tr></thead>
+      <tbody>
+        <tr><td>Physical Stock Pure (in shop / tags)</td><td class="num">${f3(rec.yp)}</td><td class="num">${f3(rec.tp)}</td><td class="num ${cls(rec.stockPureDiff)}">${signedPure(rec.stockPureDiff)}</td></tr>
+        <tr><td>Hand Pure in Shop</td><td class="num">${f3(rec.handY)}</td><td class="num">${f3(rec.handT)}</td><td class="num ${cls(rec.handT - rec.handY)}">${signedPure(rec.handT - rec.handY)}</td></tr>
+        <tr class="sum-row"><th>Total Physical Pure (Stock + Hand)</th><th class="num">${f3(rec.physY)}</th><th class="num">${f3(rec.physT)}</th><th class="num ${cls(rec.physT - rec.physY)}">${signedPure(rec.physT - rec.physY)}</th></tr>
+        <tr><td>Pending: They Owe Us (+)</td><td class="num pos">${f3(rec.theyY)}</td><td class="num pos">${f3(rec.theyT)}</td><td class="num ${cls(rec.theyT - rec.theyY)}">${signedPure(rec.theyT - rec.theyY)}</td></tr>
+        <tr><td>Pending: We Owe Them (−)</td><td class="num neg">${rec.weY ? '−' + f3(rec.weY) : '0.000'}</td><td class="num neg">${rec.weT ? '−' + f3(rec.weT) : '0.000'}</td><td class="num ${cls(-(rec.weT - rec.weY))}">${signedPure(-(rec.weT - rec.weY))}</td></tr>
+        <tr><td><b>Balance After Paying We Owe</b> <span class="mut small">(Physical − We Owe)</span></td><td class="num bold ${cls(rec.afterWeOweY)}">${signedPure(rec.afterWeOweY)}</td><td class="num bold ${cls(rec.afterWeOweT)}">${signedPure(rec.afterWeOweT)}</td><td class="num ${cls(rec.afterWeOweT - rec.afterWeOweY)}">${signedPure(rec.afterWeOweT - rec.afterWeOweY)}</td></tr>
+        <tr><td>Net Pending Holders <span class="mut small">(They − We)</span></td><td class="num ${cls(rec.pendY)}">${signedPure(rec.pendY)}</td><td class="num ${cls(rec.pendT)}">${signedPure(rec.pendT)}</td><td class="num ${cls(rec.pendT - rec.pendY)}">${signedPure(rec.pendT - rec.pendY)}</td></tr>
+        <tr class="sum-row"><th>Total Net Business Pure <span class="mut small">(Stock + Hand + Pending)</span></th><th class="num ${cls(rec.netY)}">${signedPure(rec.netY)}</th><th class="num ${cls(rec.netT)}">${signedPure(rec.netT)}</th><th class="num ${cls(rec.netProfit)}">${signedPure(rec.netProfit)}</th></tr>
+        ${own ? `<tr><td><b>Pure Added / Net Profit</b> <span class="mut small">(Today Net − Yesterday Net)</span></td><td class="num mut">—</td><td class="num bold ${cls(rec.netProfit)}">${signedPure(rec.netProfit)} g</td><td class="num bold ${cls(rec.netProfit)}">${rate ? rs(Math.round(rec.netProfit * rate)) : '—'}</td></tr>` : ''}
+        ${own && bills && bills.length ? `<tr><td>Bill Margin Profit <span class="mut small">(${bills.length} bill(s) on ${esc(dt)})</span></td><td class="num mut">—</td><td class="num bold ${cls(billProf)}">${signedPure(billProf)} g</td><td class="num ${cls(billProf)}">${rate ? rs(Math.round(billProf * rate)) : '—'}</td></tr>` : ''}
+      </tbody>
+    </table>
+    <div class="mut small mt8">Negative pending balances reduce Net Pure because we owe dealers/holders; positive balances add what customers/refiners owe us. <b>Balance After Paying We Owe</b> shows pure remaining in hand + stock after settling all payables.</div>
+  </div>`;
+}
+function activeHoldersList() {
+  const H = [
+    ...D.customers.map(c => ({ code: c.code || '', name: c.name || '', type: 'Customer', rem: [c.city, c.phone].filter(Boolean).join(' · '), yb: round3(n(c.yb)), bal: round3(n(c.bal)) })),
+    ...D.pending.map(p => ({ code: p.code || '', name: p.name || '', type: 'Dealer / Holder', rem: p.rem || '', yb: round3(n(p.yb)), bal: round3(n(p.bal)) }))
+  ];
+  return H.filter(h => Math.abs(h.bal) > 1e-6 || Math.abs(h.yb) > 1e-6)
+    .sort((a, b) => Math.abs(b.bal) - Math.abs(a.bal) || a.name.localeCompare(b.name));
+}
+function holdersBreakdownHTML(dt) {
+  const list = activeHoldersList();
+  const they = list.filter(h => h.bal > 1e-6 || (Math.abs(h.bal) <= 1e-6 && h.yb > 1e-6));
+  const we = list.filter(h => h.bal < -1e-6 || (Math.abs(h.bal) <= 1e-6 && h.yb < -1e-6));
+  const sumY = arr => round3(arr.reduce((a, h) => a + h.yb, 0));
+  const sumB = arr => round3(arr.reduce((a, h) => a + h.bal, 0));
+  const renderRows = (arr, emptyMsg) => arr.map(h => `<tr>
+    <td class="bold">${esc(h.name)}</td>
+    <td class="mono small">${esc(h.code || '—')}</td>
+    <td><span class="badge ${h.type === 'Customer' ? 'badge-gold' : 'badge-mut'}">${esc(h.type)}</span></td>
+    <td class="mut small">${esc(h.rem || '—')}</td>
+    <td class="num">${f3(h.yb)}</td>
+    <td class="num ${cls(h.bal - h.yb)}">${signedPure(h.bal - h.yb)}</td>
+    <td class="num bold ${cls(h.bal)}">${f3(h.bal)}</td>
+  </tr>`).join('') || `<tr><td colspan="7" class="mut">${emptyMsg}</td></tr>`;
+  const zeroDealers = D.pending.filter(p => Math.abs(n(p.bal)) <= 1e-6 && Math.abs(n(p.yb)) <= 1e-6).length;
+  return `<div class="card wrap">
+    <div class="card-hd">
+      <h2 class="card-title">Holders &amp; Pending Details · ${esc(dt)}</h2>
+      <span class="badge badge-gold">${list.length} active holder(s) · ${they.length} owe us · ${we.length} we owe</span>
+    </div>
+    <h3 class="small bold pos" style="margin:6px 0 4px">They Owe Us — Customers / Refiners (${they.length})</h3>
+    <table>
+      <thead><tr><th>Holder Name</th><th>Code</th><th>Type</th><th>City / Phone / Note</th><th class="num">Yesterday g</th><th class="num">Change g</th><th class="num">Closing g</th></tr></thead>
+      <tbody>${renderRows(they, 'No receivable holders.')}</tbody>
+      ${they.length ? `<tfoot><tr class="sum-row"><th colspan="4">TOTAL THEY OWE US (${they.length})</th><th class="num">${f3(sumY(they))}</th><th class="num">${signedPure(sumB(they) - sumY(they))}</th><th class="num pos">${f3(sumB(they))}</th></tr></tfoot>` : ''}
+    </table>
+    <h3 class="small bold neg" style="margin:14px 0 4px">We Owe Them — Dealers / Holders (${we.length})</h3>
+    <table>
+      <thead><tr><th>Holder Name</th><th>Code</th><th>Type</th><th>City / Phone / Note</th><th class="num">Yesterday g</th><th class="num">Change g</th><th class="num">Closing g</th></tr></thead>
+      <tbody>${renderRows(we, 'No payable dealers / holders.')}</tbody>
+      ${we.length ? `<tfoot><tr class="sum-row"><th colspan="4">TOTAL WE OWE THEM (${we.length})</th><th class="num">${f3(sumY(we))}</th><th class="num">${signedPure(sumB(we) - sumY(we))}</th><th class="num neg">${f3(sumB(we))}</th></tr></tfoot>` : ''}
+    </table>
+    <div class="mut small mt8">Saved dealers/holders total: <b>${D.pending.length}</b> (${D.pending.length - zeroDealers} active with balance, ${zeroDealers} zero balance). Net Pending (They − We): <b>${signedPure(sumB(list))} g</b>.</div>
+  </div>`;
+}
+function printPendingReport() {
+  const dt = today();
+  const dd = dayData(dt);
+  const rec = pureReconcile(dt, dd);
+  const bills = D.bills.filter(b => b.date === dt);
+  const bodyHTML = `<div id="pendPrint">
+    <div class="page-head">
+      <div><h1 class="page-title">${esc(SET().name || 'SRI MBS CHAINS')} — Pending &amp; Holders Report</h1><p class="page-sub">Date: ${esc(dt)} · Yesterday baseline: ${esc(D.asOf)} · Hand Pure: ${f3(rec.handT)} g · Stock Pure: ${f3(rec.tp)} g</p></div>
+    </div>
+    <div class="kpi-grid">
+      <div class="kpi pos-top"><div class="kpi-label">They Owe Us</div><div class="kpi-val pos">${f3(rec.theyT)} g</div><div class="kpi-sub">Yesterday ${f3(rec.theyY)} g</div></div>
+      <div class="kpi neg-top"><div class="kpi-label">We Owe Them</div><div class="kpi-val neg">${f3(rec.weT)} g</div><div class="kpi-sub">Yesterday ${f3(rec.weY)} g</div></div>
+      <div class="kpi gold"><div class="kpi-label">Net Pending</div><div class="kpi-val ${cls(rec.pendT)}">${signedPure(rec.pendT)} g</div><div class="kpi-sub">They minus we</div></div>
+      <div class="kpi"><div class="kpi-label">Balance After We Owe</div><div class="kpi-val ${cls(rec.afterWeOweT)}">${signedPure(rec.afterWeOweT)} g</div><div class="kpi-sub">Stock + Hand − We Owe</div></div>
+    </div>
+    ${pureReconcileCardHTML(rec, dt, bills)}
+    ${holdersBreakdownHTML(dt)}
+  </div>`;
+  openPrintPreview({
+    title: `Pending & Holders Report · ${dt}`,
+    filename: `SRI_MBS_Holders_Pending_${dt}.html`,
+    mode: 'report',
+    bodyHTML
+  });
+}
 
 function dateBar(d) {
   return `<div class="card noprint"><div class="row">
@@ -4478,9 +4631,11 @@ function salesOn(d, bills) {
 }
 
 function vSRep() {
+  const own = canSeeProfit();
   const d = rdate || today(), dd = dayData(d), bills = D.bills.filter(b => b.date === d);
+  const pr = pureReconcile(d, dd);
   let body;
-  if (!dd || !dd.groups.length) body = `<div class="card"><b>No stock records for ${esc(d)}.</b><div class="mut mt4">Select a date with stock entries or press Close Day after finishing daily work.</div></div>`;
+  if (!dd || !dd.groups.length) body = `<div class="card"><b>No stock records for ${esc(d)}.</b><div class="mut mt4">Select a date with stock entries or press Close Day after finishing daily work.</div></div>${pureReconcileCardHTML(pr, d, bills)}`;
   else {
     const T = dd.groups;
     const yq = sumG(T, 'yq'), yg = sumG(T, 'yg'), yp = sumG(T, 'yp');
@@ -4502,6 +4657,8 @@ function vSRep() {
       <div class="kpi gold"><div class="kpi-label">Today Weight</div><div class="kpi-val">${f3(tg)} g</div><div class="kpi-sub">+${f3(aw)} g added</div></div>
       <div class="kpi"><div class="kpi-label">Yesterday Pure</div><div class="kpi-val">${f3(yp)} g</div><div class="kpi-sub">Opening pure</div></div>
       <div class="kpi pos-top"><div class="kpi-label">Today Pure</div><div class="kpi-val pos">${f3(tp)} g</div><div class="kpi-sub">+${f3(ap)} g added${sp ? ` · −${f3(sp)} g sold` : ''}</div></div>
+      <div class="kpi ${pr.afterWeOweT >= 0 ? 'pos-top' : 'neg-top'}"><div class="kpi-label">After Paying We Owe</div><div class="kpi-val ${cls(pr.afterWeOweT)}">${signedPure(pr.afterWeOweT)} g</div><div class="kpi-sub">Physical ${f3(pr.physT)} − We Owe ${f3(pr.weT)}</div></div>
+      ${own ? `<div class="kpi gold"><div class="kpi-label">Net Profit (Pure Added)</div><div class="kpi-val ${cls(pr.netProfit)}">${signedPure(pr.netProfit)} g</div><div class="kpi-sub">Today Net − Yesterday Net${SET().rate ? ` · ${rs(Math.round(pr.netProfit * n(SET().rate)))}` : ''}</div></div>` : ''}
     </div>
     <div class="card"><div class="card-hd"><h2 class="card-title">Stock Summary · ${esc(d)}${dd.mode === 'auto' ? ' (Auto by entry date)' : dd.live ? ' (Open Day)' : ' (Closed Day)'}</h2></div><table>
       <thead><tr><th>Stage</th><th class="num">Pcs</th><th class="num">Weight g</th><th class="num">Pure g</th></tr></thead>
@@ -4511,16 +4668,17 @@ function vSRep() {
         <tr><td>Sold</td><td class="num neg">${sq}</td><td class="num neg">${f3(sw)}</td><td class="num neg">${f3(sp)}</td></tr>
         <tr><td>Reddish</td><td class="num">${xq}</td><td class="num">${f3(xw)}</td><td class="num">${f3(xp)}</td></tr>
         <tr class="sum-row"><th>Today (closing)</th><th class="num">${tq}</th><th class="num">${f3(tg)}</th><th class="num">${f3(tp)}</th></tr>
-        ${dd.pendY !== undefined ? `<tr><td>Pending holders: opening</td><td></td><td></td><td class="num">${f3(dd.pendY)}</td></tr><tr><td>Pending holders: closing</td><td></td><td></td><td class="num">${f3(dd.pendT)}</td></tr>` : ''}
+        ${dd.pendY !== undefined ? `<tr><td>Pending holders: opening</td><td></td><td></td><td class="num ${cls(pr.pendY)}">${signedPure(pr.pendY)}</td></tr><tr><td>Pending holders: closing</td><td></td><td></td><td class="num ${cls(pr.pendT)}">${signedPure(pr.pendT)}</td></tr>` : ''}
       </tbody>
     </table></div>
+    ${pureReconcileCardHTML(pr, d, bills)}
     <div class="card wrap"><div class="card-hd"><h2 class="card-title">Grouped by Item Name</h2></div><table>
       <thead><tr><th>Item</th><th class="num">Yest p</th><th class="num">Yest g</th><th class="num">Yest pure</th><th class="num">Add p</th><th class="num">Add g</th><th class="num">Add pure</th><th class="num">Sold p</th><th class="num">Sold g</th><th class="num">Sold pure</th><th class="num">Red p</th><th class="num">Red g</th><th class="num">Red pure</th><th class="num">Today p</th><th class="num">Today g</th><th class="num">Today pure</th></tr></thead>
       <tbody>${rows || '<tr><td colspan="16" class="mut">No items.</td></tr>'}</tbody>
     </table></div>`;
   }
   return `<div class="page-head noprint">
-    <div><h1 class="page-title">Stock Report</h1><p class="page-sub">Yesterday vs Today stock, pure, movement, and item-wise profit</p></div>
+    <div><h1 class="page-title">Stock Report</h1><p class="page-sub">Yesterday vs Today stock, pure, pending reconciliation, net profit &amp; item-wise profit</p></div>
     <button type="button" class="btn btn-gold btn-sm" data-action="print-doc" data-src="rprint">${ICONS.print} Print Report</button>
   </div><div id="rprint">${dateBar(d)}${body}${salesOn(d, bills)}</div>`;
 }
@@ -4528,6 +4686,7 @@ function vSRep() {
 function vDaily() {
   const own = canSeeProfit();
   const d = rdate || today(), dd = dayData(d), bills = D.bills.filter(b => b.date === d);
+  const pr = pureReconcile(d, dd);
   const rec = (D.rec || []).filter(r => r[0] === d), logs = (D.log || []).filter(l => l[0] === d);
   const amt = bills.reduce((a, b) => a + n(b.amt), 0), recG = rec.reduce((a, r) => a + n(r[3]), 0), logG = logs.reduce((a, l) => a + n(l[2]), 0);
   const spSales = salesProfitStats(bills);
@@ -4544,13 +4703,13 @@ function vDaily() {
         <tr><td>Reddish</td><td class="num">${xq}</td><td class="num">${f3(xw)}</td><td class="num">${f3(xp)}</td></tr>
         <tr class="sum-row"><th>Today (closing)</th><th class="num">${tq}</th><th class="num">${f3(tg)}</th><th class="num">${f3(tp)}</th></tr>
   ` : '<tr><td colspan="4" class="mut">No stock snapshot for this date.</td></tr>';
-  const pn = dd && dd.pendY !== undefined ? `<tr><td>Pending holders: opening</td><td></td><td></td><td class="num">${f3(dd.pendY)}</td></tr><tr><td>Pending holders: closing</td><td></td><td></td><td class="num">${f3(dd.pendT)}</td></tr>` : '';
+  const pn = dd && dd.pendY !== undefined ? `<tr><td>Pending holders: opening</td><td></td><td></td><td class="num ${cls(pr.pendY)}">${signedPure(pr.pendY)}</td></tr><tr><td>Pending holders: closing</td><td></td><td></td><td class="num ${cls(pr.pendT)}">${signedPure(pr.pendT)}</td></tr>` : '';
   const brows = bills.map(b => {
     const bp = n(b.prof), brs = Math.round(bp * (n(b.rate) || SET().rate));
     return `<tr><td class="bold">#${b.no}</td><td>${esc(b.name)}</td><td class="num">${f3(b.pure)}</td>${own ? `<td class="num bold ${bp !== 0 ? cls(bp) : 'mut'}">${bp !== 0 ? f3(bp) : '—'}</td><td class="num ${bp !== 0 ? cls(brs) : 'mut'}">${bp !== 0 ? rs(brs) : '—'}</td>` : ''}<td class="num bold">${rs(b.amt)}</td></tr>`;
   }).join('');
   return `<div class="page-head noprint">
-    <div><h1 class="page-title">Daily Report</h1><p class="page-sub">Yesterday vs Today stock, weight &amp; pure, sales, Buy/Sell touch &amp; profit summary</p></div>
+    <div><h1 class="page-title">Daily Report</h1><p class="page-sub">Yesterday vs Today stock, pure reconciliation, net profit, holders &amp; sales summary</p></div>
     <button type="button" class="btn btn-gold btn-sm" data-action="print-doc" data-src="rprint">${ICONS.print} Print Report</button>
   </div>
   <div id="rprint">${dateBar(d)}
@@ -4561,10 +4720,12 @@ function vDaily() {
       <div class="kpi gold"><div class="kpi-label">Today Weight</div><div class="kpi-val">${f3(tg)} g</div><div class="kpi-sub">+${f3(aw)} g added</div></div>
       <div class="kpi"><div class="kpi-label">Yesterday Pure</div><div class="kpi-val">${f3(yp)} g</div><div class="kpi-sub">Opening pure</div></div>
       <div class="kpi pos-top"><div class="kpi-label">Today Pure</div><div class="kpi-val pos">${f3(tp)} g</div><div class="kpi-sub">+${f3(ap)} g added</div></div>
+      <div class="kpi ${pr.afterWeOweT >= 0 ? 'pos-top' : 'neg-top'}"><div class="kpi-label">After Paying We Owe</div><div class="kpi-val ${cls(pr.afterWeOweT)}">${signedPure(pr.afterWeOweT)} g</div><div class="kpi-sub">Physical ${f3(pr.physT)} − We Owe ${f3(pr.weT)}</div></div>
+      ${own ? `<div class="kpi gold"><div class="kpi-label">Net Profit (Pure Added)</div><div class="kpi-val ${cls(pr.netProfit)}">${signedPure(pr.netProfit)} g</div><div class="kpi-sub">Today Net − Yesterday Net${SET().rate ? ` · ${rs(Math.round(pr.netProfit * n(SET().rate)))}` : ''}</div></div>` : ''}
       <div class="kpi"><div class="kpi-label">Bills</div><div class="kpi-val">${bills.length}</div><div class="kpi-sub">${rs(amt)} due</div></div>
       <div class="kpi"><div class="kpi-label">Sales Weight</div><div class="kpi-val">${f3(spSales.totGms)} g</div><div class="kpi-sub">${spSales.totPcs} pcs sold</div></div>
       <div class="kpi"><div class="kpi-label">Sales Pure</div><div class="kpi-val">${f3(spSales.totPure)} g</div><div class="kpi-sub">Billed pure gold</div></div>
-      ${own ? `<div class="kpi gold"><div class="kpi-label">Profit Today</div><div class="kpi-val ${cls(spSales.totProfG)}">${f3(spSales.totProfG)} g</div><div class="kpi-sub">${rs(spSales.totProfRs)} value</div></div>` : ''}
+      ${own ? `<div class="kpi gold"><div class="kpi-label">Bill Margin Profit</div><div class="kpi-val ${cls(spSales.totProfG)}">${f3(spSales.totProfG)} g</div><div class="kpi-sub">${rs(spSales.totProfRs)} value</div></div>` : ''}
       <div class="kpi"><div class="kpi-label">Receipts Net</div><div class="kpi-val">${f3(recG)} g</div><div class="kpi-sub">${rec.length} entry(s)</div></div>
       <div class="kpi"><div class="kpi-label">Manual Pending</div><div class="kpi-val">${f3(logG)} g</div><div class="kpi-sub">${logs.length} entry(s)</div></div>
     </div>
@@ -4573,6 +4734,8 @@ function vDaily() {
       <thead><tr><th>Stage</th><th class="num">Pcs</th><th class="num">Weight g</th><th class="num">Pure g</th></tr></thead>
       <tbody>${st}${pn}</tbody>
     </table></div>
+    ${pureReconcileCardHTML(pr, d, bills)}
+    ${holdersBreakdownHTML(d)}
     <div class="card wrap"><div class="card-hd"><h2 class="card-title">Bills on ${esc(d)}</h2></div><table><thead><tr><th>No</th><th>Customer</th><th class="num">Pure g</th>${own ? '<th class="num">Profit g</th><th class="num">Profit ₹</th>' : ''}<th class="num">Amount ₹</th></tr></thead><tbody>${brows || `<tr><td colspan="${own ? 6 : 4}" class="mut">No bills on this date.</td></tr>`}</tbody></table></div>
   </div>`;
 }
@@ -6844,6 +7007,7 @@ document.addEventListener('click', ev => {
     case 'audit-cat': auditCat = btn.dataset.cat; render(); break;
     case 'export-bills': exportCSV(`SRI_MBS_bills_${today()}.csv`, ['No', 'Date', 'Time', 'Code', 'Customer', 'Pcs', 'Pure_g', 'KP_g', 'HM_Rs', 'Prev_g', 'Bal_g', 'Amount_Rs'], D.bills.map(b => [b.no, b.date, b.time || '', b.code, b.name, b.pcs, f3(b.pure), f3(b.kp), b.hmRs, f3(b.prev), f3(b.bal), b.amt])); break;
     case 'export-cust': exportCSV(`SRI_MBS_customers_${today()}.csv`, ['Code', 'Name', 'Address', 'City', 'Pin', 'Phone', 'Pending_g'], D.customers.map(c => [c.code, c.name, c.addr, c.city, c.pin, c.phone, f3(c.bal)])); break;
+    case 'print-pend': printPendingReport(); break;
     case 'export-pend': {
       const H = [...D.customers.map(c => [c, 'Customer']), ...D.pending.map(p => [p, 'Pending'])].filter(([h]) => Math.abs(n(h.bal)) > 1e-6 || Math.abs(n(h.yb)) > 1e-6);
       exportCSV(`SRI_MBS_pending_${today()}.csv`, ['Code', 'Name', 'Type', 'Yesterday_g', 'Change_g', 'Total_g'], H.map(([h, k]) => [h.code || '', h.name, k, f3(h.yb || 0), f3(n(h.bal) - n(h.yb)), f3(h.bal)])); break;
