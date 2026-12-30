@@ -1184,7 +1184,7 @@ let loginFails = 0;
 let loginLockUntil = 0;
 const SESSION_KEY = 'SMBS_USER_SESSION_V1';
 const PBKDF2_ITERS = 150000;
-const APP_VERSION = '2.14.0';
+const APP_VERSION = '2.15.0';
 const APP_UPDATED = '2026-12-30';
 let pendingLoginAudit = null;
 let bulkTagDraft = null;
@@ -1259,6 +1259,7 @@ const isStaff = () => !!me && me.role === 'staff';
 const hasFullControl = () => isAdmin();
 const canSeeProfit = () => isAdmin() || isOwner() || isManager();
 const canManageData = () => isAdmin() || isOwner() || isManager();
+const canDelete = () => isAdmin() || isOwner();
 const canManageTeam = () => isAdmin() || isOwner() || isManager();
 const canSeeFullAuditLog = () => isAdmin() || isOwner();
 const canSeeAuditLog = () => isAdmin() || isOwner() || isManager();
@@ -2186,6 +2187,12 @@ function requireAdmin(m) {
 }
 function requireOwner(m) {
   return requireAdmin(m);
+}
+function requireDelete(m) {
+  if (requireAuth()) return true;
+  if (canDelete()) return false;
+  toast(m || 'Only Admin or Owner can delete records.', 'err');
+  return true;
 }
 
 /* ---------- Google Email Sharing, Shop Workspace & User ID Flows ---------- */
@@ -3178,7 +3185,8 @@ function vInv() {
     <div class="flex">
       <button type="button" class="btn btn-sec btn-sm" data-action="go" data-tab="bills">← Bills</button>
       <button type="button" class="btn btn-gold btn-sm" data-action="print-doc" data-src="inv">${ICONS.print} Print A4</button>
-      ${canManageData() ? `<button type="button" class="btn btn-sec btn-sm" data-action="edit-bill" data-no="${b.no}">Edit</button><button type="button" class="btn btn-danger btn-sm" data-action="del-bill" data-no="${b.no}">${ICONS.trash} Delete</button>` : ''}
+      ${canManageData() ? `<button type="button" class="btn btn-sec btn-sm" data-action="edit-bill" data-no="${b.no}">Edit</button>` : ''}
+      ${canDelete() ? `<button type="button" class="btn btn-danger btn-sm" data-action="del-bill" data-no="${b.no}">${ICONS.trash} Delete</button>` : ''}
       <button type="button" class="btn btn-sm" data-action="go" data-tab="bill">${ICONS.plus} New Bill</button>
     </div>
   </div>
@@ -3204,14 +3212,14 @@ function editBill(no) {
 }
 
 function confirmDelBill(no) {
-  if (requireManager('Only Admin, Owner, or Manager can delete bills.')) return;
+  if (requireDelete('Only Admin or Owner can delete bills.')) return;
   const b = D.bills.find(x => x.no === no); if (!b) return;
   openModal({
     title: `Delete Bill #${no}?`,
     body: `This will remove bill #${no} for ${b.name} (${f3(b.pure)} g pure) and restore the holder's pending balance and tagged stock.`,
     confirmText: 'Delete Bill', danger: true,
     onConfirm: () => {
-      if (requireManager('Only Admin, Owner, or Manager can delete bills.')) return;
+      if (requireDelete('Only Admin or Owner can delete bills.')) return;
       const target = D.bills.find(x => x.no === no); if (!target) return;
       save(`Before delete bill #${no}`).then(() => {
         unapplyBill(target);
@@ -3306,7 +3314,7 @@ function vCust() {
       <div class="row"><div><label class="fl" for="ccy">City</label><input id="ccy" placeholder="City" value="${esc(c ? c.city : '')}"></div><div><label class="fl" for="cph">Phone</label><input id="cph" placeholder="10-digit mobile" value="${esc(c ? c.phone : '')}"></div></div>
       <div class="flex mt4">
         <button type="button" class="btn" data-action="save-cust">${c ? 'Save Changes' : 'Add Customer'}</button>
-        ${c && canManageData() ? `<button type="button" class="btn btn-danger btn-sm" data-action="del-cust">${ICONS.trash} Delete</button>` : ''}
+        ${c && canDelete() ? `<button type="button" class="btn btn-danger btn-sm" data-action="del-cust">${ICONS.trash} Delete</button>` : ''}
       </div>
     </div>
     ${canManageData() ? `<div class="card">
@@ -3359,7 +3367,7 @@ function saveCust() {
 }
 
 function confirmDelCust() {
-  if (requireManager('Only Admin, Owner, or Manager can delete customers.')) return;
+  if (requireDelete('Only Admin or Owner can delete customers.')) return;
   const c = edCust !== '' ? D.customers[+edCust] : null; if (!c) return;
   if (Math.abs(n(c.bal)) > 1e-6) return toast('This customer still has pending gold. Clear it first.', 'err');
   const idx = +edCust;
@@ -3369,7 +3377,7 @@ function confirmDelCust() {
     body: `Remove ${c.name}?` + (used ? ' Note: past bills reference this customer (bill snapshots stay intact, but editing old bills will require re-selecting a customer).' : ''),
     confirmText: 'Delete', danger: true,
     onConfirm: () => {
-      if (requireAuth()) return;
+      if (requireDelete('Only Admin or Owner can delete customers.')) return;
       const target = D.customers[idx]; if (!target) return closeModal();
       D.customers.splice(idx, 1); edCust = '';
       audit(`Deleted customer ${target.code} (${target.name})`, 'customer');
@@ -3639,7 +3647,7 @@ function vPend() {
       ${!dl ? `<label class="fl" for="dob">Opening Pending g (+ they owe us · − we owe them)</label><input id="dob" type="number" step="0.001" placeholder="0.000">` : `<div class="mut small mb8">Current balance: <b class="${cls(dl.bal)}">${f3(dl.bal)} g</b> (adjust via Receipts or Manual Entry)</div>`}
       <div class="flex mt4">
         <button type="button" class="btn" data-action="save-dealer">${dl ? 'Save Dealer' : 'Add Dealer'}</button>
-        ${dl && canManageData() ? `<button type="button" class="btn btn-danger btn-sm" data-action="del-dealer">${ICONS.trash} Delete</button>` : ''}
+        ${dl && canDelete() ? `<button type="button" class="btn btn-danger btn-sm" data-action="del-dealer">${ICONS.trash} Delete</button>` : ''}
       </div>
     </div>
     <div class="card">
@@ -3711,7 +3719,7 @@ function saveDealer() {
 }
 
 function confirmDelDealer() {
-  if (requireManager('Only Admin, Owner, or Manager can delete dealers.')) return;
+  if (requireDelete('Only Admin or Owner can delete dealers.')) return;
   const dl = edDealer !== '' ? D.pending[+edDealer] : null;
   if (!dl) return;
   if (Math.abs(n(dl.bal)) > 1e-6) return toast('This dealer still has a pending balance. Clear it first.', 'err');
@@ -3721,7 +3729,7 @@ function confirmDelDealer() {
     body: `Remove ${dl.name} from saved dealers? Past bills and receipts remain intact.`,
     confirmText: 'Delete', danger: true,
     onConfirm: () => {
-      if (requireManager('Only Admin, Owner, or Manager can delete dealers.')) return;
+      if (requireDelete('Only Admin or Owner can delete dealers.')) return;
       const target = D.pending[idx]; if (!target) return closeModal();
       D.pending.splice(idx, 1); edDealer = '';
       audit(`Deleted dealer ${target.name}`, 'pending');
@@ -4284,7 +4292,7 @@ function vStock() {
       <div class="card-hd"><h2 class="card-title">Physical Count Check</h2></div>
       <div class="row-tight"><select id="ci">${opts}</select><input id="cq" type="number" min="0" step="1" placeholder="Counted pcs"><button type="button" class="btn btn-sec" data-action="stock-count">Save Count</button></div>
     </div>
-    ${own ? `<div class="card"><div class="card-hd"><h2 class="card-title">Delete Stock Item (Owner)</h2></div><div class="row-tight"><select id="dsi">${opts}</select><button type="button" class="btn btn-danger" data-action="stock-del">${ICONS.trash} Delete</button></div></div>` : ''}
+    ${canDelete() ? `<div class="card"><div class="card-hd"><h2 class="card-title">Delete Stock Item (Admin / Owner)</h2></div><div class="row-tight"><select id="dsi">${opts}</select><button type="button" class="btn btn-danger" data-action="stock-del">${ICONS.trash} Delete</button></div></div>` : ''}
   </div>
   <div class="card">
     <div class="filter-bar"><input id="qq" placeholder="Search stock code or description…" value="${esc(q)}" data-input="search">${sortSelectHTML('stock', [['new','New → Old'],['old','Old → New'],['wt-lo','Weight: Low → High'],['wt-hi','Weight: High → Low'],['pcs-lo','Pcs: Low → High'],['pcs-hi','Pcs: High → Low']])}</div>
@@ -4333,14 +4341,14 @@ function stockNew() {
   toast('Item added to today\'s stock.', 'ok'); render();
 }
 function confirmDelStock() {
-  if (requireManager('Only Admin, Owner, or Manager can delete stock items.')) return;
+  if (requireDelete('Only Admin or Owner can delete stock items.')) return;
   const idx = +$('#dsi').value, s = D.stock[idx]; if (!s) return toast('Choose an item.', 'err');
   openModal({
     title: `Remove ${s.desc}?`,
     body: `Delete stock SKU ${s.code || '(no code)'} (${bq(s)} pcs, ${f3(bw(s))} g)? A rollback snapshot will be saved automatically.`,
     confirmText: 'Remove Item', danger: true,
     onConfirm: () => {
-      if (requireAuth()) return;
+      if (requireDelete('Only Admin or Owner can delete stock items.')) return;
       save('Before delete stock ' + s.code).then(() => {
         D.stock.splice(idx, 1);
         audit(`Deleted stock item ${s.code} ${s.desc}`, 'stock');
@@ -4530,23 +4538,13 @@ function vDaily() {
   const xq = hasG ? sumG(dd.groups, 'xq') : 0, xw = hasG ? sumG(dd.groups, 'xw') : 0, xp = hasG ? sumG(dd.groups, 'xp') : 0;
   const tq = hasG ? sumG(dd.groups, 'tq') : 0, tg = hasG ? sumG(dd.groups, 'tg') : 0, tp = hasG ? sumG(dd.groups, 'tp') : 0;
   const st = hasG ? `
-    <tr><td>Yesterday Pieces</td><td class="num">${yq}</td></tr>
-    <tr><td>Yesterday Weight (g)</td><td class="num">${f3(yg)} g</td></tr>
-    <tr><td>Yesterday Pure (g)</td><td class="num">${f3(yp)} g</td></tr>
-    <tr><td>Added Pieces</td><td class="num pos">${aq}</td></tr>
-    <tr><td>Added Weight (g)</td><td class="num pos">${f3(aw)} g</td></tr>
-    <tr><td>Added Pure (g)</td><td class="num pos">${f3(ap)} g</td></tr>
-    <tr><td>Sold Pieces</td><td class="num neg">${sq}</td></tr>
-    <tr><td>Sold Weight (g)</td><td class="num neg">${f3(sw)} g</td></tr>
-    <tr><td>Sold Pure (g)</td><td class="num neg">${f3(sp)} g</td></tr>
-    <tr><td>Reddish Pieces</td><td class="num">${xq}</td></tr>
-    <tr><td>Reddish Weight (g)</td><td class="num">${f3(xw)} g</td></tr>
-    <tr><td>Reddish Pure (g)</td><td class="num">${f3(xp)} g</td></tr>
-    <tr class="sum-row"><th>Today Pieces</th><th class="num">${tq}</th></tr>
-    <tr class="sum-row"><th>Today Weight (g)</th><th class="num">${f3(tg)} g</th></tr>
-    <tr class="sum-row"><th>Today Pure (g)</th><th class="num pos">${f3(tp)} g</th></tr>
-  ` : '<tr><td colspan="2" class="mut">No stock snapshot for this date.</td></tr>';
-  const pn = dd && dd.pendY !== undefined ? `<tr><td>Pending opening (g)</td><td class="num">${f3(dd.pendY)}</td></tr><tr><td>Pending closing (g)</td><td class="num bold">${f3(dd.pendT)}</td></tr>` : '';
+        <tr><td>Yesterday (opening)</td><td class="num">${yq}</td><td class="num">${f3(yg)}</td><td class="num">${f3(yp)}</td></tr>
+        <tr><td>Added</td><td class="num pos">${aq}</td><td class="num pos">${f3(aw)}</td><td class="num pos">${f3(ap)}</td></tr>
+        <tr><td>Sold</td><td class="num neg">${sq}</td><td class="num neg">${f3(sw)}</td><td class="num neg">${f3(sp)}</td></tr>
+        <tr><td>Reddish</td><td class="num">${xq}</td><td class="num">${f3(xw)}</td><td class="num">${f3(xp)}</td></tr>
+        <tr class="sum-row"><th>Today (closing)</th><th class="num">${tq}</th><th class="num">${f3(tg)}</th><th class="num">${f3(tp)}</th></tr>
+  ` : '<tr><td colspan="4" class="mut">No stock snapshot for this date.</td></tr>';
+  const pn = dd && dd.pendY !== undefined ? `<tr><td>Pending holders: opening</td><td></td><td></td><td class="num">${f3(dd.pendY)}</td></tr><tr><td>Pending holders: closing</td><td></td><td></td><td class="num">${f3(dd.pendT)}</td></tr>` : '';
   const brows = bills.map(b => {
     const bp = n(b.prof), brs = Math.round(bp * (n(b.rate) || SET().rate));
     return `<tr><td class="bold">#${b.no}</td><td>${esc(b.name)}</td><td class="num">${f3(b.pure)}</td>${own ? `<td class="num bold ${bp !== 0 ? cls(bp) : 'mut'}">${bp !== 0 ? f3(bp) : '—'}</td><td class="num ${bp !== 0 ? cls(brs) : 'mut'}">${bp !== 0 ? rs(brs) : '—'}</td>` : ''}<td class="num bold">${rs(b.amt)}</td></tr>`;
@@ -4571,7 +4569,10 @@ function vDaily() {
       <div class="kpi"><div class="kpi-label">Manual Pending</div><div class="kpi-val">${f3(logG)} g</div><div class="kpi-sub">${logs.length} entry(s)</div></div>
     </div>
     ${salesProfitCard(bills, `Item-Wise Sales & Profit · ${d}`)}
-    <div class="card"><div class="card-hd"><h2 class="card-title">Daily Summary · ${esc(d)}${dd && dd.mode === 'auto' ? ' (Auto by entry date)' : ''}</h2></div><table class="summary-table">${st}${pn}</table></div>
+    <div class="card"><div class="card-hd"><h2 class="card-title">Daily Summary · ${esc(d)}${dd && dd.mode === 'auto' ? ' (Auto by entry date)' : dd && dd.live ? ' (Open Day)' : ' (Closed Day)'}</h2></div><table>
+      <thead><tr><th>Stage</th><th class="num">Pcs</th><th class="num">Weight g</th><th class="num">Pure g</th></tr></thead>
+      <tbody>${st}${pn}</tbody>
+    </table></div>
     <div class="card wrap"><div class="card-hd"><h2 class="card-title">Bills on ${esc(d)}</h2></div><table><thead><tr><th>No</th><th>Customer</th><th class="num">Pure g</th>${own ? '<th class="num">Profit g</th><th class="num">Profit ₹</th>' : ''}<th class="num">Amount ₹</th></tr></thead><tbody>${brows || `<tr><td colspan="${own ? 6 : 4}" class="mut">No bills on this date.</td></tr>`}</tbody></table></div>
   </div>`;
 }
@@ -5168,7 +5169,7 @@ function vTags() {
         <button type="button" class="btn btn-sec btn-sm" data-action="sel-lbl" data-code="${esc(s.code)}">Preview</button>
         <button type="button" class="btn btn-gold btn-sm" data-action="print-single-tag" data-code="${esc(s.code)}">Print</button>
         <button type="button" class="btn btn-sec btn-sm" data-action="edit-tag" data-code="${esc(s.code)}">Edit</button>
-        ${canManageData() ? `<button type="button" class="btn btn-danger btn-sm" data-action="del-tag" data-code="${esc(s.code)}">Del</button>` : ''}
+        ${canDelete() ? `<button type="button" class="btn btn-danger btn-sm" data-action="del-tag" data-code="${esc(s.code)}">Del</button>` : ''}
       </div>
     </td>
   </tr>`;
@@ -5467,7 +5468,7 @@ function commitBulkTags() {
   render();
 }
 function confirmDelTag(code) {
-  if (requireManager('Only Admin, Owner, or Manager can delete tags.')) return;
+  if (requireDelete('Only Admin or Owner can delete tags.')) return;
   const s = D.stock.find(x => x.code === code && x.tg); if (!s) return toast('Tag not found.', 'err');
   if (D.bills.some(b => (b.items || []).some(it => it.tag === code))) return toast('This tag is used in a bill. Delete that bill first.', 'err');
   openModal({
@@ -5475,7 +5476,7 @@ function confirmDelTag(code) {
     body: `Remove tag ${code} (${s.desc}, ${f3(s.aw)} g) from stock and reverse any dealer purchase balance?`,
     confirmText: 'Delete Tag', danger: true,
     onConfirm: () => {
-      if (requireAuth()) return;
+      if (requireDelete('Only Admin or Owner can delete tags.')) return;
       save('Before delete tag ' + code).then(() => {
         dealerRev(s);
         D.stock = D.stock.filter(x => x !== s);
@@ -5733,7 +5734,7 @@ function vHelp() {
         ${roleControl}
         ${canEdit ? `<button type="button" class="btn btn-sec btn-sm" data-action="reset-user-pw" data-user="${esc(u.username)}">Reset PW</button>` : ''}
         ${canEdit && !isSelf && !lastAdmin ? `<button type="button" class="btn btn-sec btn-sm" data-action="toggle-user-active" data-user="${esc(u.username)}">${u.active ? 'Disable' : 'Enable'}</button>` : ''}
-        ${canEdit && !isSelf && !lastAdmin ? `<button type="button" class="btn btn-danger btn-sm" data-action="del-user" data-user="${esc(u.username)}">${ICONS.trash}</button>` : ''}
+        ${canDelete() && canEdit && !isSelf && !lastAdmin ? `<button type="button" class="btn btn-danger btn-sm" data-action="del-user" data-user="${esc(u.username)}">${ICONS.trash}</button>` : ''}
       </div>
     </div>`;
   }).join('');
@@ -6082,6 +6083,7 @@ async function handleToggleUserActive(username) {
 }
 
 function handleDeleteUser(username) {
+  if (requireDelete('Only Admin or Owner can delete User IDs.')) return;
   const u = shopUsers.find(x => x.username === username);
   if (!u || !canEditUserDoc(u)) return toast('You do not have permission to delete this account.', 'err');
   if (u.username === me.username) return toast('You cannot delete your own active session.', 'err');
@@ -6092,6 +6094,7 @@ function handleDeleteUser(username) {
     body: `Permanently delete ${u.displayName || username} (${roleLabel(u.role)})? Past bills and audit records remain intact.`,
     confirmText: 'Delete User', danger: true,
     onConfirm: async () => {
+      if (requireDelete('Only Admin or Owner can delete User IDs.')) return;
       try {
         await window.SMBSCloud.deleteShopUser(activeShopId, username);
         audit(`Deleted User ID: ${username} (${roleLabel(u.role)})`, 'security');

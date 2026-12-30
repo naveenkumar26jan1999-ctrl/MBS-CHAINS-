@@ -1,5 +1,5 @@
 {
-  "version": "2.14.0",
+  "version": "2.15.0",
   "updated": "2026-12-30",
-  "notes": "Customer Details Excel (.xlsx/.csv) export, template download & upload import; Stock Report Pure g on Added/Sold/Reddish rows & item columns; Daily Report separate Pieces, Weight & Pure lines; Hand Pure Add/Set/Reduce control in Receipts"
+  "notes": "Restrict all Delete actions strictly to Admin and Owner only (hidden and blocked for Manager and Staff); align Daily Report summary table to Stock Report's 4-column layout (Yesterday, Added, Sold, Reddish, Today)"
 }
