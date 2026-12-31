@@ -1183,13 +1183,10 @@ details.quiet-more[open] summary{margin-bottom:8px;color:var(--ink)}
 
   /* ---------- Flagship Vertical Executive Login Card (v2.21.0) ---------- */
   .auth-shell{
-    min-height:100vh;
-    min-height:100dvh;
-    padding:24px 16px;
+    min-height:calc(100vh - 96px);
+    min-height:calc(100dvh - 96px);
+    padding:16px 12px;
     display:flex;align-items:center;justify-content:center;
-    background:
-      radial-gradient(ellipse 75% 420px at 18% 8%, rgba(19,97,60,.085), transparent 62%),
-      radial-gradient(ellipse 65% 380px at 84% 92%, rgba(200,154,56,.11), transparent 60%);
   }
   .auth-vault-card{
     width:100%;max-width:452px;
