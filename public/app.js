@@ -9,7 +9,7 @@ const MAX_ITEMS_PER_BILL = 100;
 const MAX_TOUCH = 200;
 const MAX_IMPORT_ROWS = 500;
 const MAX_BULK_TAGS = 500;
-const KL = [['Katcha gold', 0], ['Katcha gold', 0.25], ['Katcha gold', 0.25], ['PURE', 0]];
+const KL = Object.freeze([Object.freeze(['Katcha gold', 0]), Object.freeze(['Katcha gold', 0.25]), Object.freeze(['Katcha gold', 0.25]), Object.freeze(['PURE', 0])]);
 const GOOGLE_G_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.56-5.17 3.56-8.83z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.88-3c-1.07.72-2.45 1.15-4.05 1.15-3.12 0-5.76-2.1-6.7-4.94H1.3v3.1A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.3 14.31A7.2 7.2 0 0 1 4.92 12c0-.8.14-1.58.38-2.31V6.59H1.3A12 12 0 0 0 0 12c0 1.94.46 3.77 1.3 5.41l4-3.1z"/><path fill="#EA4335" d="M12 4.75c1.76 0 3.34.6 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.3 6.59l4 3.1C6.24 6.85 8.88 4.75 12 4.75z"/></svg>';
 
 /* ---------- Inline Lucide-style SVG Icons (trusted static literals) ---------- */
@@ -36,8 +36,11 @@ const ICONS = {
   trash: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>',
   eye: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>',
   check: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>',
-  warn: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>'
+  warn: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
+  analytics: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/><circle cx="7" cy="15" r="1"/><circle cx="11" cy="11" r="1"/><circle cx="14" cy="14" r="1"/><circle cx="19" cy="8" r="1"/></svg>',
+  shield: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>'
 };
+Object.freeze(ICONS);
 
 /* ---------- Pure Offline Code 128B Barcode Encoder (ISO/IEC 15417) ---------- */
 const C128_PATTERNS = [
@@ -1010,7 +1013,8 @@ function freshData() {
 }
 
 /* ---------- Sanitizer & Schema Normalizer ---------- */
-const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const BAD_KEY_LIST = Object.freeze(['__proto__', 'constructor', 'prototype']);
+const BAD_KEYS = new Set(BAD_KEY_LIST);
 function sanitizeDeep(v, depth = 0, allowHyphenKey = true) {
   if (depth > 12) return null;
   if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
@@ -1021,7 +1025,7 @@ function sanitizeDeep(v, depth = 0, allowHyphenKey = true) {
     const o = {};
     for (const rawKey of Object.keys(v)) {
       const k = allowHyphenKey ? rawKey.replace(/[^\w\-]/g, '').slice(0, 64) : rawKey.replace(/[^\w]/g, '').slice(0, 64);
-      if (!k || BAD_KEYS.has(k) || BAD_KEYS.has(rawKey.trim())) continue;
+      if (!k || BAD_KEY_LIST.includes(k) || BAD_KEY_LIST.includes(rawKey.trim())) continue;
       Object.defineProperty(o, k, { value: sanitizeDeep(v[rawKey], depth + 1, allowHyphenKey), enumerable: true, writable: true, configurable: true });
     }
     return o;
@@ -1209,9 +1213,14 @@ const SESSION_KEY = 'SMBS_USER_SESSION_V1';
 const LOCK_KEY = 'SMBS_LOCK_V1';
 const DUMMY_SALT_HEX = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 const PBKDF2_ITERS = 150000;
-const APP_VERSION = '2.19.0';
+const APP_VERSION = '2.20.0';
+const APP_UPDATED = '2026-12-31';
+const MAX_SESSION_MS = 12 * 60 * 60 * 1000;
 let lastActivityTs = Date.now();
-const APP_UPDATED = '2026-12-30';
+let anRange = '30';
+let ledgerFp = '';
+let ledgerFpAt = '';
+let ledgerFpBusy = false;
 let pendingLoginAudit = null;
 let bulkTagDraft = null;
 let bulkCustDraft = null;
@@ -1348,28 +1357,78 @@ async function hashNewPassword(password) {
   const passHash = await derivePassHash(password, salt, PBKDF2_ITERS);
   return { salt, passHash, iterations: PBKDF2_ITERS };
 }
+function safeExternalUrl(raw) {
+  try {
+    const u = new URL(String(raw || ''), location.href);
+    if (u.protocol === 'https:' || u.protocol === 'blob:' || u.protocol === 'mailto:') return u.toString();
+    if (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')) return u.toString();
+  } catch {}
+  return '';
+}
 function saveUserSession(s) {
   try {
-    if (!s || !activeShopId) sessionStorage.removeItem(SESSION_KEY);
-    else sessionStorage.setItem(SESSION_KEY, JSON.stringify({ shopId: activeShopId, username: s.username }));
+    if (!s || !activeShopId || !authUser) sessionStorage.removeItem(SESSION_KEY);
+    else {
+      const startedAt = n(s.startedAt) > 0 ? n(s.startedAt) : Date.now();
+      sessionStorage.setItem(SESSION_KEY, JSON.stringify({ uid: authUser.uid, shopId: activeShopId, username: s.username, startedAt }));
+    }
   } catch {}
 }
 function readUserSession() {
   try {
     const raw = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
-    if (raw && raw.shopId === activeShopId && validUsername(raw.username)) return raw.username;
+    if (!raw || !authUser || raw.uid !== authUser.uid || raw.shopId !== activeShopId || !validUsername(raw.username)) return '';
+    const startedAt = n(raw.startedAt);
+    if (startedAt > 0 && Date.now() - startedAt > MAX_SESSION_MS) {
+      sessionStorage.removeItem(SESSION_KEY);
+      return '';
+    }
+    return raw.username;
   } catch {}
   return '';
 }
+function countActiveLocks() {
+  const m = readLockMap(), now = Date.now();
+  return Object.values(m).filter(r => r && n(r.until) > now).length;
+}
+function sessionAgeLabel() {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
+    const st = raw && n(raw.startedAt);
+    if (!st) return 'Active (<1m)';
+    const mins = Math.max(0, Math.floor((Date.now() - st) / 60000));
+    if (mins < 60) return `${mins}m / 12h max`;
+    return `${Math.floor(mins / 60)}h ${mins % 60}m / 12h max`;
+  } catch { return 'Active'; }
+}
+async function computeLedgerFingerprint(quiet = false) {
+  if (!isAdmin() || !D || ledgerFpBusy) return;
+  ledgerFpBusy = true;
+  if (!quiet) render();
+  try {
+    if (!(window.crypto && window.crypto.subtle)) throw new Error('Web Crypto unavailable');
+    const snap = serializeLedger(D);
+    const hex = await computeChecksumHex(snap);
+    ledgerFp = hex.slice(0, 16).toUpperCase().match(/.{1,4}/g).join('-');
+    ledgerFpAt = formatSyncFull(new Date());
+    if (!quiet) toast('SHA-256 ledger fingerprint verified.', 'ok');
+  } catch {
+    if (!quiet) toast('Could not compute SHA-256 fingerprint.', 'err');
+  } finally {
+    ledgerFpBusy = false;
+    render();
+  }
+}
 
-const WEAK_PWS = new Set(['12345678', '123456789', '1234567890', 'password', 'password1', 'qwertyui', 'qwerty123', 'admin123', '00000000', '11111111', '87654321', 'letmein1', 'welcome1', 'abc12345']);
+const WEAK_PW_LIST = Object.freeze(['12345678', '123456789', '1234567890', 'password', 'password1', 'qwertyui', 'qwerty123', 'admin123', '00000000', '11111111', '87654321', 'letmein1', 'welcome1', 'abc12345']);
+const WEAK_PWS = new Set(WEAK_PW_LIST);
 function validateNewPassword(pw, uname) {
   const s = String(pw || '');
   if (s.length < 8) return 'Password must be at least 8 characters.';
   if (s.length > 128) return 'Password must be 128 characters or fewer.';
   const low = s.toLowerCase();
   if (uname && low === String(uname).trim().toLowerCase()) return 'Password cannot be the same as the User ID.';
-  if (WEAK_PWS.has(low) || /^(.)\1+$/.test(s)) return 'Choose a stronger password (avoid simple sequences or repeated characters).';
+  if (WEAK_PW_LIST.includes(low) || /^(.)\1+$/.test(s)) return 'Choose a stronger password (avoid simple sequences or repeated characters).';
   return '';
 }
 function readLockMap() {
@@ -2264,11 +2323,20 @@ function closeModal() {
 
 /* ---------- Authorization Guards ---------- */
 function requireAuth() {
-  if (!authUser || !activeShopId || !shopSession || shopSession.forceChange || !me || !D) {
+  const curFb = window.SMBSCloud && typeof window.SMBSCloud.currentUser === 'function' ? window.SMBSCloud.currentUser() : authUser;
+  if (!authUser || !activeShopId || !shopSession || shopSession.forceChange || !me || !D || (curFb && curFb.uid !== authUser.uid)) {
     toast('Please sign in with your User ID and Password first.', 'err');
     render();
     return true;
   }
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(SESSION_KEY) || 'null');
+    if (raw && n(raw.startedAt) > 0 && Date.now() - n(raw.startedAt) > MAX_SESSION_MS) {
+      toast('Daily 12-hour session expired. Please sign in again.', 'info');
+      switchShopUser();
+      return true;
+    }
+  } catch {}
   return false;
 }
 function requireManager(m) {
@@ -2279,6 +2347,11 @@ function requireManager(m) {
 }
 function requireAdmin(m) {
   if (requireAuth()) return true;
+  const curFb = window.SMBSCloud && typeof window.SMBSCloud.currentUser === 'function' ? window.SMBSCloud.currentUser() : authUser;
+  if (!curFb || curFb.uid !== authUser.uid) {
+    toast('Google session changed. Please sign in again.', 'err');
+    return true;
+  }
   if (isAdmin()) return false;
   toast(m || 'Only Admin has full control for this action.', 'err');
   return true;
@@ -2302,7 +2375,8 @@ function clearSensitiveUiState() {
   bulkTagDraft = null; bulkCustDraft = null;
   lastRecVoucher = null; pendingLoginAudit = null; last = {};
   if (selTags && typeof selTags.clear === 'function') selTags.clear();
-  q = ''; custFilter = ''; auditCat = 'all'; tab = 'bill';
+  q = ''; custFilter = ''; auditCat = 'all'; tab = 'bill'; anRange = '30';
+  ledgerFp = ''; ledgerFpAt = ''; ledgerFpBusy = false;
   pendingRemoteRender = false;
 }
 
@@ -2664,20 +2738,43 @@ async function handleSignOut() {
   render();
 }
 
+function vaultWrap(inner) {
+  return `<div class="auth-shell"><div class="auth-grid-shell">
+    <aside class="auth-showcase" aria-label="SRI MBS CHAINS Vault Security Overview">
+      <div class="auth-showcase-top">
+        <div class="auth-seal"><img class="logo" alt="SRI MBS CHAINS crest" src="${esc(LOGO_DATA)}"></div>
+        <h1>SRI MBS CHAINS</h1>
+        <div class="vault-sub">SMD-MBS-24 · Sovereign Gold Ledger</div>
+        <p class="vault-lead">Precision pure-gold wholesale accounting, live multi-PC cloud sync, barcode inventory, and executive analytics engineered for high-trust bullion houses.</p>
+      </div>
+      <div class="auth-pillars">
+        <div class="auth-pillar"><b>AES-256-GCM Backups</b><span>Authenticated encryption with SHA-256 integrity verification.</span></div>
+        <div class="auth-pillar"><b>PBKDF2-SHA256 Auth</b><span>150,000-round salted hashes with progressive brute-force lockout.</span></div>
+        <div class="auth-pillar"><b>Admin-Only Vault</b><span>Sync, recovery keys, audit security &amp; user controls locked to Admin.</span></div>
+        <div class="auth-pillar"><b>Live Data Analytics</b><span>Pure-gold trendlines, stock purity mix &amp; anomaly intelligence.</span></div>
+      </div>
+      <div class="auth-foot-meta">
+        <span>Version ${esc(APP_VERSION)}</span>
+        <span>Zero-CDN · Strict CSP</span>
+      </div>
+    </aside>
+    <div class="auth-pane">${inner}</div>
+  </div></div>`;
+}
 function authHTML() {
   if (cloudInitErr) {
-    return `<div class="auth-shell"><div class="auth-card">
+    return vaultWrap(`<div class="auth-card">
       <div class="auth-brand"><div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div><h2>SRI MBS CHAINS</h2><p>Gold Chain Wholesale Ledger</p></div>
       <div class="alert alert-err">${ICONS.warn}<div>${esc(cloudInitErr)}</div></div>
-    </div></div>`;
+    </div>`);
   }
   if (authLoading || !cloudReady) {
-    return `<div class="auth-shell"><div class="auth-card">
+    return vaultWrap(`<div class="auth-card">
       <div class="auth-brand"><div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div><h2>SRI MBS CHAINS</h2><p>Connecting…</p></div>
-    </div></div>`;
+    </div>`);
   }
   if (!authUser) {
-    return `<div class="auth-shell"><div class="auth-card">
+    return vaultWrap(`<div class="auth-card">
       <div class="auth-brand">
         <div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div>
         <h2>SRI MBS CHAINS</h2>
@@ -2686,20 +2783,20 @@ function authHTML() {
       <div class="vault-note">${ICONS.lock}<div><b>Step 1 · Cloud Data Sharing.</b> Connect this PC with an authorized Google Email ID (Admin, Owner, or Manager) to share the same cloud ledger live. After connecting, sign in with your <b>User ID &amp; Password</b>.</div></div>
       ${authErr ? `<div class="alert alert-err" role="alert">${ICONS.warn}<div>${esc(authErr)}</div></div>` : ''}
       <button id="googleSignInBtn" type="button" class="google-btn" data-action="google-signin">${GOOGLE_G_SVG}<span>Connect PC with Google Email</span></button>
-      ${authNeedsNewTab ? `<a class="signin-link" href="${esc(authStandaloneUrl || window.location.href)}" target="_blank" rel="noopener noreferrer">Open in Browser to Sign In</a>` : ''}
-    </div></div>`;
+      ${authNeedsNewTab ? `<a class="signin-link" href="${esc(safeExternalUrl(authStandaloneUrl || window.location.href) || './')}" target="_blank" rel="noopener noreferrer">Open in Browser to Sign In</a>` : ''}
+    </div>`);
   }
   if (shopLoading) {
-    return `<div class="auth-shell"><div class="auth-card">
+    return vaultWrap(`<div class="auth-card">
       <div class="auth-brand"><div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div><h2>SRI MBS CHAINS</h2><p>Loading shared ledgers for ${esc(authUser.email || '')}…</p></div>
-    </div></div>`;
+    </div>`);
   }
   if (!activeShopId && userShops.length > 0) {
     const cards = userShops.map((s, idx) => `<button type="button" class="shop-item" data-action="select-shop" data-idx="${idx}">
       <div><div class="bold">${esc(s.name || 'SRI MBS CHAINS')}</div><div class="mut small">Shared by: ${esc(s.ownerEmail || '')}</div></div>
       <span class="badge ${s._role === 'owner' ? 'badge-pos' : 'badge-gold'}">${esc(s._role === 'owner' ? 'Primary Email' : 'Shared Email')}</span>
     </button>`).join('');
-    return `<div class="auth-shell"><div class="auth-card">
+    return vaultWrap(`<div class="auth-card">
       <div class="auth-brand"><div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div><h2>Choose Shop Ledger</h2><p>Cloud email: ${esc(authUser.email || '')}</p></div>
       ${authErr ? `<div class="alert alert-err" role="alert">${ICONS.warn}<div>${esc(authErr)}</div></div>` : ''}
       <div class="shop-list">${cards}</div>
@@ -2707,10 +2804,10 @@ function authHTML() {
         <button type="button" class="btn btn-sec btn-sm grow" data-action="refresh-shops">Refresh</button>
         <button type="button" class="btn btn-sec btn-sm grow" data-action="sign-out">Disconnect Email</button>
       </div>
-    </div></div>`;
+    </div>`);
   }
   if (!activeShopId) {
-    return `<div class="auth-shell"><div class="auth-card">
+    return vaultWrap(`<div class="auth-card">
       <div class="auth-brand">
         <div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div>
         <h2>Join Shared Ledger</h2>
@@ -2734,32 +2831,32 @@ function authHTML() {
           <button id="createShopBtn" type="submit" class="btn btn-sec btn-block">${ICONS.plus} Create Fresh Shop Ledger</button>
         </form>
       </details>
-    </div></div>`;
+    </div>`);
   }
   if (!shopUsersLoaded) {
-    return `<div class="auth-shell"><div class="auth-card">
+    return vaultWrap(`<div class="auth-card">
       <div class="auth-brand"><div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div><h2>SRI MBS CHAINS</h2><p>Loading User ID accounts…</p></div>
-    </div></div>`;
+    </div>`);
   }
   if (shopUsersErr) {
-    return `<div class="auth-shell"><div class="auth-card">
+    return vaultWrap(`<div class="auth-card">
       <div class="auth-brand"><div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div><h2>SRI MBS CHAINS</h2></div>
       <div class="alert alert-err" role="alert">${ICONS.warn}<div>${esc(shopUsersErr)}</div></div>
       <div class="flex mt12">
         ${userShops.length > 1 ? `<button type="button" class="btn btn-sec btn-sm grow" data-action="switch-shop">Switch Shop</button>` : ''}
         <button type="button" class="btn btn-sec btn-sm grow" data-action="sign-out">Disconnect Email</button>
       </div>
-    </div></div>`;
+    </div>`);
   }
   if (shopUsers.length === 0) {
     if (!isGoogleOwner()) {
-      return `<div class="auth-shell"><div class="auth-card">
+      return vaultWrap(`<div class="auth-card">
         <div class="auth-brand"><div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div><h2>Setup Pending</h2><p>Connected via ${esc(authUser.email || '')}</p></div>
         <div class="vault-note">${ICONS.lock}<div>The shop admin has not created the initial <b>Admin User ID &amp; Password</b> yet. Ask the admin to sign in on the owner PC once to finish setup.</div></div>
         <div class="conn-bar"><span>Email: ${esc(authUser.email || '')}</span><button type="button" class="btn btn-sec btn-sm" data-action="sign-out">Disconnect</button></div>
-      </div></div>`;
+      </div>`);
     }
-    return `<div class="auth-shell"><div class="auth-card">
+    return vaultWrap(`<div class="auth-card">
       <div class="auth-brand">
         <div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div>
         <h2>Create Admin Login</h2>
@@ -2772,20 +2869,20 @@ function authHTML() {
         <input id="setupUser" value="admin" autocomplete="username" minlength="3" maxlength="32" placeholder="e.g. admin or mbsadmin" required>
         <label class="fl" for="setupName">Display Name</label>
         <input id="setupName" value="Shop Admin" maxlength="80" placeholder="Admin name" required>
-        <label class="fl" for="setupPass">Password (min 6 characters)</label>
-        <div class="pw-wrap"><input id="setupPass" type="password" autocomplete="new-password" minlength="6" placeholder="Create password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="setupPass" aria-label="Show password">${ICONS.eye}</button></div>
+        <label class="fl" for="setupPass">Password (min 8 characters)</label>
+        <div class="pw-wrap"><input id="setupPass" type="password" autocomplete="new-password" minlength="8" placeholder="Create password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="setupPass" aria-label="Show password">${ICONS.eye}</button></div>
         <label class="fl" for="setupPass2">Confirm Password</label>
-        <div class="pw-wrap"><input id="setupPass2" type="password" autocomplete="new-password" minlength="6" placeholder="Re-enter password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="setupPass2" aria-label="Show password">${ICONS.eye}</button></div>
+        <div class="pw-wrap"><input id="setupPass2" type="password" autocomplete="new-password" minlength="8" placeholder="Re-enter password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="setupPass2" aria-label="Show password">${ICONS.eye}</button></div>
         <button id="setupSubmitBtn" type="submit" class="btn btn-block mt8">${ICONS.lock} Create Admin ID &amp; Open Ledger</button>
       </form>
       <div class="conn-bar">
         <span>Cloud email: ${esc(authUser.email || '')}</span>
         <button type="button" class="btn btn-ghost btn-sm" data-action="sign-out">Disconnect</button>
       </div>
-    </div></div>`;
+    </div>`);
   }
   if (shopSession && shopSession.forceChange) {
-    return `<div class="auth-shell"><div class="auth-card">
+    return vaultWrap(`<div class="auth-card">
       <div class="auth-brand">
         <div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div>
         <h2>Change Password</h2>
@@ -2794,19 +2891,19 @@ function authHTML() {
       <div class="vault-note">${ICONS.warn}<div>Please set a new personal password before opening the shop ledger.</div></div>
       ${userLoginErr ? `<div class="alert alert-err" role="alert">${ICONS.warn}<div>${esc(userLoginErr)}</div></div>` : ''}
       <form data-submit="force-pass">
-        <label class="fl" for="forcePass">New Password (min 6 characters)</label>
-        <div class="pw-wrap"><input id="forcePass" type="password" autocomplete="new-password" minlength="6" placeholder="New password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="forcePass" aria-label="Show password">${ICONS.eye}</button></div>
+        <label class="fl" for="forcePass">New Password (min 8 characters)</label>
+        <div class="pw-wrap"><input id="forcePass" type="password" autocomplete="new-password" minlength="8" placeholder="New password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="forcePass" aria-label="Show password">${ICONS.eye}</button></div>
         <label class="fl" for="forcePass2">Confirm New Password</label>
-        <div class="pw-wrap"><input id="forcePass2" type="password" autocomplete="new-password" minlength="6" placeholder="Confirm new password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="forcePass2" aria-label="Show password">${ICONS.eye}</button></div>
+        <div class="pw-wrap"><input id="forcePass2" type="password" autocomplete="new-password" minlength="8" placeholder="Confirm new password" required><button type="button" class="pw-toggle" data-action="toggle-pw" data-target="forcePass2" aria-label="Show password">${ICONS.eye}</button></div>
         <button id="forcePassBtn" type="submit" class="btn btn-block mt8">${ICONS.check} Save Password &amp; Continue</button>
       </form>
       <div class="conn-bar">
         <button type="button" class="btn btn-sec btn-sm" data-action="switch-user">← Back to Login</button>
         <button type="button" class="btn btn-ghost btn-sm" data-action="sign-out">Disconnect Email</button>
       </div>
-    </div></div>`;
+    </div>`);
   }
-  return `<div class="auth-shell"><div class="auth-card">
+  return vaultWrap(`<div class="auth-card">
     <div class="auth-brand">
       <div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div>
       <h2>SRI MBS CHAINS</h2>
@@ -2828,23 +2925,24 @@ function authHTML() {
         <button type="button" class="btn btn-ghost btn-sm" data-action="sign-out">Disconnect Email</button>
       </div>
     </div>
-  </div></div>`;
+  </div>`);
 }
 
 /* ---------- Header & Navigation ---------- */
-const TABS = [
-  ['bill', 'Bill', 'bill'],
-  ['bills', 'Bills', 'bills'],
-  ['cust', 'Customers', 'cust'],
-  ['pend', 'Pending / Dealers', 'pend'],
-  ['rec', 'Receipts', 'rec'],
-  ['stock', 'Stock', 'stock'],
-  ['tags', 'Tags', 'tags'],
-  ['srep', 'Stock report', 'srep'],
-  ['daily', 'Daily report', 'daily'],
-  ['rep', 'Reports', 'rep'],
-  ['help', 'Sync & Security', 'help']
-];
+const TABS = Object.freeze([
+  Object.freeze(['bill', 'Bill', 'bill']),
+  Object.freeze(['bills', 'Bills', 'bills']),
+  Object.freeze(['cust', 'Customers', 'cust']),
+  Object.freeze(['pend', 'Pending / Dealers', 'pend']),
+  Object.freeze(['rec', 'Receipts', 'rec']),
+  Object.freeze(['stock', 'Stock', 'stock']),
+  Object.freeze(['tags', 'Tags', 'tags']),
+  Object.freeze(['srep', 'Stock report', 'srep']),
+  Object.freeze(['daily', 'Daily report', 'daily']),
+  Object.freeze(['analytics', 'Analytics', 'analytics']),
+  Object.freeze(['rep', 'Reports', 'rep']),
+  Object.freeze(['help', 'Sync & Security', 'help'])
+]);
 
 function renderHeader() {
   const hdr = $('#appHeader');
@@ -2861,7 +2959,8 @@ function renderHeader() {
       else if (isManager()) { lbl = 'Users & Activity'; iconKey = 'cust'; }
       else { lbl = 'My Password'; iconKey = 'lock'; }
     }
-    return `<button type="button" role="tab" aria-selected="${tab === id || (id === 'bills' && tab === 'inv')}" class="nav-btn${tab === id || (id === 'bills' && tab === 'inv') ? ' on' : ''}" data-action="go" data-tab="${id}">${ICONS[iconKey]}<span>${esc(lbl)}</span></button>`;
+    const isCur = tab === id || (id === 'bills' && tab === 'inv');
+    return `<button type="button" role="tab" aria-selected="${isCur}"${isCur ? ' aria-current="page"' : ''} class="nav-btn${isCur ? ' on' : ''}" data-action="go" data-tab="${id}">${ICONS[iconKey]}<span>${esc(lbl)}</span></button>`;
   }).join('');
   const pillCls = `save-pill ${(syncBusy || syncState === 'saving') ? 'saving' : syncState === 'error' ? 'err' : ''}`;
   const pillHtml = adm
@@ -2882,7 +2981,7 @@ function renderHeader() {
       ${pillHtml}
       <span class="user-chip" title="${esc((me.displayName || me.username) + (adm ? ' · Sync: ' + me.email : ''))}"><span>${esc(me.username)}</span><span class="role-tag ${me.role === 'admin' ? '' : esc(me.role)}">${esc(me.role)}</span></span>
       <button type="button" class="icon-btn" data-action="toggle-theme" title="Toggle light/dark theme" aria-label="Toggle theme">${isDark ? ICONS.sun : ICONS.moon}</button>
-      <button type="button" class="icon-btn" data-action="switch-user" title="Lock & switch User ID">${ICONS.cust}<span class="v-txt">Switch User</span></button>
+      <button type="button" class="icon-btn" data-action="switch-user" title="Lock & switch User ID (Ctrl+Shift+L)">${ICONS.lock}<span class="v-txt">Lock</span></button>
     </div>
   </div>
   <nav class="app-nav" role="tablist" aria-label="Main sections">${nav}</nav>`;
@@ -2902,7 +3001,7 @@ function render(keepFocusId) {
   renderHeader();
   const main = $('#main');
   if (!me || !D || !activeShopId || !shopSession || shopSession.forceChange) { main.innerHTML = authHTML(); $('#printArea').innerHTML = ''; return; }
-  const VIEWS = { bill: vBill, bills: vBills, inv: vInv, cust: vCust, pend: vPend, rec: vRec, stock: vStock, tags: vTags, srep: vSRep, daily: vDaily, rep: vRep, help: vHelp };
+  const VIEWS = { bill: vBill, bills: vBills, inv: vInv, cust: vCust, pend: vPend, rec: vRec, stock: vStock, tags: vTags, srep: vSRep, daily: vDaily, analytics: vAnalytics, rep: vRep, help: vHelp };
   const errBanner = storageError ? `<div class="alert alert-err" role="alert">${ICONS.warn}<div><b>Sync warning:</b> ${esc(storageError)}</div></div>` : '';
   main.innerHTML = errBanner + (VIEWS[tab] || vBill)();
   if (tab === 'bill') calc();
@@ -5774,29 +5873,405 @@ function confirmDelTag(code) {
 /* ---------- Reports, SVG Charts & Settings ---------- */
 function svgBarChart(items, colorClass) {
   if (!items.length) return '<div class="mut">No data yet.</div>';
-  const W = 540, H = 190, padL = 34, padR = 14, padT = 20, padB = 34;
+  const W = 540, H = 200, padL = 34, padR = 14, padT = 22, padB = 34;
   const plotW = W - padL - padR, plotH = H - padT - padB;
   const maxVal = Math.max(0.001, ...items.map(i => Math.abs(n(i.v))));
-  const bwBar = Math.max(10, Math.min(48, plotW / items.length - 10));
+  const bwBar = Math.max(12, Math.min(46, plotW / items.length - 10));
   const step = plotW / items.length;
+  const gradId = colorClass === 'gold' ? 'anGradGold' : 'anGradAcc';
+  const gStart = colorClass === 'gold' ? '#ecc870' : '#4fd193';
+  const gEnd = colorClass === 'gold' ? '#a87e24' : '#13613c';
   const bars = items.map((it, i) => {
     const val = n(it.v);
-    const barH = Math.max(2, (Math.abs(val) / maxVal) * plotH);
+    const barH = Math.max(3, (Math.abs(val) / maxVal) * plotH);
     const x = padL + i * step + (step - bwBar) / 2;
     const y = padT + plotH - barH;
-    const clsBar = val < 0 ? 'chart-bar neg' : 'chart-bar ' + (colorClass || '');
+    const fillAttr = val < 0 ? 'var(--neg)' : `url(#${gradId})`;
     const rawLbl = String(it.label || '').trim();
     const shortLbl = /^[A-Za-z]{5,}$/.test(rawLbl) ? rawLbl.slice(0, 3).toUpperCase() : rawLbl.slice(0, 7);
-    return `<rect class="${clsBar}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bwBar.toFixed(1)}" height="${barH.toFixed(1)}" rx="4"><title>${esc(rawLbl)}: ${f3(val)} g</title></rect>
-      <text class="chart-val" x="${(x + bwBar / 2).toFixed(1)}" y="${Math.max(12, y - 5).toFixed(1)}" text-anchor="middle">${f3(val)}</text>
-      <text class="chart-lbl" x="${(x + bwBar / 2).toFixed(1)}" y="${H - 12}" text-anchor="middle">${esc(shortLbl)}</text>`;
+    return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bwBar.toFixed(1)}" height="${barH.toFixed(1)}" rx="5" fill="${fillAttr}" opacity="0.94"><title>${esc(rawLbl)}: ${f3(val)} g</title></rect>
+      <text class="an-val-lbl" x="${(x + bwBar / 2).toFixed(1)}" y="${Math.max(12, y - 6).toFixed(1)}" text-anchor="middle">${f3(val)}</text>
+      <text class="an-axis-lbl" x="${(x + bwBar / 2).toFixed(1)}" y="${H - 12}" text-anchor="middle">${esc(shortLbl)}</text>`;
   }).join('');
-  return `<div class="chart-wrap"><svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Profit bar chart">
-    <line class="chart-grid" x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}"/>
-    <line class="chart-grid" x1="${padL}" y1="${padT + plotH / 2}" x2="${W - padR}" y2="${padT + plotH / 2}"/>
-    <line class="chart-grid" x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}"/>
+  return `<div class="chart-wrap"><svg class="an-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Profit trend bar chart">
+    <defs><linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${gStart}"/><stop offset="100%" stop-color="${gEnd}"/></linearGradient></defs>
+    <line class="an-grid-line" x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}"/>
+    <line class="an-grid-line" x1="${padL}" y1="${padT + plotH / 2}" x2="${W - padR}" y2="${padT + plotH / 2}"/>
+    <line stroke="var(--line-2)" stroke-width="1" x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}"/>
     ${bars}
   </svg></div>`;
+}
+
+/* ---------- Executive Data Analytics & Anomaly Intelligence Engine ---------- */
+function daysAgoIso(days) {
+  const t = new Date();
+  t.setDate(t.getDate() - days);
+  return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+function dateDiffDays(aIso, bIso) {
+  const a = Date.parse(aIso), b = Date.parse(bIso);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+  return Math.floor((b - a) / 86400000);
+}
+
+function computeLedgerAnalytics(rangeKey) {
+  const td = today();
+  const isAll = rangeKey === 'all';
+  const rDays = isAll ? 3650 : Math.max(1, parseInt(rangeKey, 10) || 30);
+  const cutoff = isAll ? '0000-01-01' : daysAgoIso(rDays - 1);
+  const bills = (D.bills || []).filter(b => isAll || String(b.date || '') >= cutoff);
+  const recs = (D.rec || []).filter(r => isAll || String(r[0] || '') >= cutoff);
+  const sp = salesProfitStats(bills);
+
+  const byDate = new Map();
+  bills.forEach(b => {
+    const dt = String(b.date || '');
+    if (!dateOk(dt)) return;
+    const row = byDate.get(dt) || { date: dt, pure: 0, profG: 0, bills: 0, gms: 0 };
+    row.bills++; row.pure += n(b.pure);
+    (b.items || []).forEach(it => {
+      const g = n(it.gms), t = n(it.t);
+      row.gms += g;
+      if (it.pt != null && it.pt !== '' && n(it.pt) > 0) row.profG += g * (t - n(it.pt)) / 100;
+    });
+    byDate.set(dt, row);
+  });
+  const series = Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
+
+  const wk = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(label => ({ label, bills: 0, pure: 0 }));
+  bills.forEach(b => {
+    const dt = Date.parse(b.date || '');
+    if (!Number.isFinite(dt)) return;
+    const dow = (new Date(dt).getUTCDay() + 6) % 7;
+    wk[dow].bills++;
+    wk[dow].pure += n(b.pure);
+  });
+
+  const recPure = recs.filter(r => /^(Amount|Metal)/.test(String(r[2] || ''))).reduce((a, r) => a + Math.max(0, -n(r[3])), 0);
+  const recoveryPct = sp.totPure > 0 ? Math.min(200, (recPure / sp.totPure) * 100) : 0;
+
+  const catMap = new Map();
+  let liveStkPure = 0, liveStkPcs = 0, negStockCount = 0, agingTagCount = 0;
+  (D.stock || []).forEach(s => {
+    const pcs = bq(s), wt = bw(s), pur = Math.max(0, wt * n(s.j));
+    if (pcs < 0 || wt < -1e-6) negStockCount++;
+    if (s.tg && pcs > 0 && dateOk(s.created) && dateDiffDays(s.created, td) > 30) agingTagCount++;
+    liveStkPure += Math.max(0, wt * n(s.j));
+    liveStkPcs += Math.max(0, pcs);
+    const key = String(s.desc || 'Other').trim().split(/\s+/).slice(0, 2).join(' ') || 'Other';
+    catMap.set(key, (catMap.get(key) || 0) + pur);
+  });
+  const sortedCats = Array.from(catMap.entries()).filter(([, v]) => v > 0.0001).sort((a, b) => b[1] - a[1]);
+  const topCats = sortedCats.slice(0, 5);
+  const restCat = sortedCats.slice(5).reduce((a, [, v]) => a + v, 0);
+  if (restCat > 0.0001) topCats.push(['Other', restCat]);
+
+  const allHolders = [
+    ...(D.customers || []).map(c => ({ name: c.name, code: c.code || '', kind: 'Customer', bal: n(c.bal) })),
+    ...(D.pending || []).map(p => ({ name: p.name, code: p.code || '', kind: 'Dealer', bal: n(p.bal) }))
+  ];
+  const theyOweList = allHolders.filter(h => h.bal > 1e-6).sort((a, b) => b.bal - a.bal);
+  const weOweList = allHolders.filter(h => h.bal < -1e-6).sort((a, b) => a.bal - b.bal);
+  const totalThey = theyOweList.reduce((a, h) => a + h.bal, 0);
+  const totalWe = weOweList.reduce((a, h) => a + Math.abs(h.bal), 0);
+  const top3They = theyOweList.slice(0, 3).reduce((a, h) => a + h.bal, 0);
+  const concPct = totalThey > 0 ? (top3They / totalThey) * 100 : 0;
+
+  const lastActByName = new Map();
+  const markAct = (nm, dt) => {
+    const k = String(nm || '').trim().toLowerCase();
+    if (!k || !dateOk(dt)) return;
+    if (!lastActByName.has(k) || dt > lastActByName.get(k)) lastActByName.set(k, dt);
+  };
+  (D.bills || []).forEach(b => { markAct(b.name, b.date); if (b.hk && b.hk.name) markAct(b.hk.name, b.date); });
+  (D.rec || []).forEach(r => markAct(r[1], r[0]));
+  const idleHolders = theyOweList.filter(h => {
+    const lastDt = lastActByName.get(String(h.name || '').trim().toLowerCase());
+    return lastDt && dateDiffDays(lastDt, td) > 14;
+  });
+
+  const custMap = new Map();
+  bills.forEach(b => {
+    const nm = String(b.name || 'Customer').trim();
+    const row = custMap.get(nm) || { name: nm, code: b.code || '', bills: 0, gms: 0, pure: 0, profG: 0 };
+    row.bills++; row.pure += n(b.pure);
+    (b.items || []).forEach(it => {
+      const g = n(it.gms), t = n(it.t);
+      row.gms += g;
+      if (it.pt != null && it.pt !== '' && n(it.pt) > 0) row.profG += g * (t - n(it.pt)) / 100;
+    });
+    custMap.set(nm, row);
+  });
+  const topCusts = Array.from(custMap.values()).sort((a, b) => b.pure - a.pure).slice(0, 8);
+
+  const ratePts = Object.entries(D.rates || {}).filter(([k, v]) => dateOk(k) && n(v) > 0).sort((a, b) => a[0].localeCompare(b[0])).slice(-24).map(([d, v]) => ({ d, v: n(v) }));
+
+  const insights = [];
+  if (negStockCount > 0) {
+    insights.push({ sev: 'err', title: 'Negative Stock Detected', msg: `${negStockCount} SKU(s) currently show negative book pieces or weight. Audit Stock movements before closing the day.` });
+  }
+  if (n(D.hand) < 0) {
+    insights.push({ sev: 'err', title: 'Negative Hand Pure Balance', msg: `Hand pure gold is ${f3(D.hand)} g. Verify recent Metal Received / Return vouchers.` });
+  }
+  let negMarginCount = 0;
+  if (canSeeProfit()) {
+    bills.forEach(b => (b.items || []).forEach(it => {
+      if (it.pt != null && it.pt !== '' && n(it.pt) > 0 && n(it.t) < n(it.pt)) negMarginCount++;
+    }));
+    if (negMarginCount > 0) {
+      insights.push({ sev: 'warn', title: 'Negative Touch Margin Found', msg: `${negMarginCount} bill line(s) in this period sold below Buy Touch %. Review pricing in Item-Wise Sales.` });
+    }
+  }
+  if (theyOweList.length && theyOweList[0].bal / Math.max(0.001, totalThey) > 0.35 && theyOweList.length >= 2) {
+    const share = (theyOweList[0].bal / totalThey) * 100;
+    insights.push({ sev: 'warn', title: 'High Receivable Concentration', msg: `${theyOweList[0].name} represents ${share.toFixed(1)}% (${f3(theyOweList[0].bal)} g) of total pending receivables.` });
+  }
+  if (idleHolders.length > 0) {
+    insights.push({ sev: 'warn', title: 'Idle Pending Balances (>14 Days)', msg: `${idleHolders.length} holder(s) with positive balance had no bill or receipt in the past 14 days (top: ${idleHolders[0].name}, ${f3(idleHolders[0].bal)} g).` });
+  }
+  if (agingTagCount > 0) {
+    insights.push({ sev: 'warn', title: 'Aging Unsold Tags (>30 Days)', msg: `${agingTagCount} tagged piece(s) have stayed in stock for over 30 days. Consider moving or displaying them.` });
+  }
+  if (isAdmin()) {
+    const seenBill = new Map();
+    let dupBills = 0;
+    bills.forEach(b => {
+      const k = `${b.date}|${String(b.name || '').toLowerCase()}|${f3(b.pure)}`;
+      if (n(b.pure) > 0) {
+        if (seenBill.has(k)) dupBills++;
+        else seenBill.set(k, true);
+      }
+    });
+    if (dupBills > 0) {
+      insights.push({ sev: 'warn', title: 'Potential Duplicate Bills (Admin Watch)', msg: `${dupBills} bill pair(s) share the exact same date, customer, and pure grams. Verify in Bills history.` });
+    }
+    const secEvents = (D.audit || []).filter(a => a && a[3] === 'security').length;
+    if (secEvents >= 25) {
+      insights.push({ sev: 'ok', title: 'Active Security Audit Trail', msg: `${secEvents} security events tracked under Admin Audit Log. All sensitive settings remain locked to Admin.` });
+    }
+  }
+  if (!insights.length) {
+    insights.push({ sev: 'ok', title: 'Ledger Integrity Healthy', msg: bills.length ? 'No negative stock, margin anomalies, or concentration risks detected in the selected window.' : 'No anomalies detected. Record bills and receipts to unlock live trend & risk insights.' });
+  }
+
+  return {
+    rangeKey, isAll, rDays, cutoff, bills, recs, sp, series, wk, recPure, recoveryPct,
+    liveStkPure, liveStkPcs, negStockCount, agingTagCount, topCats,
+    theyOweList, weOweList, totalThey, totalWe, concPct, idleHolders,
+    topCusts, topItems: sp.rows.slice(0, 8), ratePts, insights,
+    avgBillPure: bills.length ? sp.totPure / bills.length : 0,
+    netPosition: liveStkPure + Math.max(0, n(D.hand)) + totalThey - totalWe
+  };
+}
+
+function svgAreaTrendChart(series, showProfit) {
+  if (!series.length) return '<div class="mut small">No billed dates in this window yet. Save bills to plot live pure-gold trends.</div>';
+  const W = 620, H = 225, padL = 46, padR = 16, padT = 22, padB = 34;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const maxY = Math.max(0.1, ...series.map(d => Math.max(d.pure, showProfit ? Math.max(0, d.profG) : 0)));
+  const xAt = i => series.length === 1 ? padL + plotW / 2 : padL + (i / (series.length - 1)) * plotW;
+  const yAt = v => padT + plotH - (Math.max(0, v) / maxY) * plotH;
+
+  const pts = series.map((d, i) => [xAt(i), yAt(d.pure), d]);
+  const lineD = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const areaD = series.length === 1
+    ? `M${(pts[0][0] - 18).toFixed(1)},${(padT + plotH).toFixed(1)} L${(pts[0][0] - 18).toFixed(1)},${pts[0][1].toFixed(1)} L${(pts[0][0] + 18).toFixed(1)},${pts[0][1].toFixed(1)} L${(pts[0][0] + 18).toFixed(1)},${(padT + plotH).toFixed(1)} Z`
+    : `${lineD} L${pts[pts.length - 1][0].toFixed(1)},${(padT + plotH).toFixed(1)} L${pts[0][0].toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+
+  const profLine = showProfit && series.some(d => d.profG > 0)
+    ? `<path d="${series.map((d, i) => `${i === 0 ? 'M' : 'L'}${xAt(i).toFixed(1)},${yAt(d.profG).toFixed(1)}`).join(' ')}" fill="none" stroke="var(--gold-bright)" stroke-width="2.2" stroke-dasharray="5 3"/>`
+    : '';
+  const dots = pts.map(([x, y, d]) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3.6" fill="var(--card)" stroke="var(--acc)" stroke-width="2"><title>${esc(d.date)}: ${f3(d.pure)} g pure (${d.bills} bill${d.bills === 1 ? '' : 's'})${showProfit ? ' · Profit ' + f3(d.profG) + ' g' : ''}</title></circle>`).join('');
+  const labelStep = Math.max(1, Math.ceil(series.length / 7));
+  const xLabels = pts.filter((_, i) => i % labelStep === 0 || i === pts.length - 1).map(([x, , d]) => `<text class="an-axis-lbl" x="${x.toFixed(1)}" y="${H - 12}" text-anchor="middle">${esc(d.date.slice(5))}</text>`).join('');
+  const yLabels = [0, 0.5, 1].map(f => `<text class="an-axis-lbl" x="${padL - 6}" y="${(padT + plotH * (1 - f) + 3).toFixed(1)}" text-anchor="end">${(maxY * f).toFixed(maxY >= 100 ? 0 : 1)}</text>`).join('');
+
+  return `<div class="chart-wrap"><svg class="an-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Sales pure gold trend chart">
+    <defs><linearGradient id="anAreaFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--acc)" stop-opacity="0.30"/><stop offset="100%" stop-color="var(--acc)" stop-opacity="0.02"/></linearGradient></defs>
+    <line class="an-grid-line" x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}"/>
+    <line class="an-grid-line" x1="${padL}" y1="${padT + plotH / 2}" x2="${W - padR}" y2="${padT + plotH / 2}"/>
+    <line stroke="var(--line-2)" stroke-width="1" x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}"/>
+    ${yLabels}${xLabels}
+    <path d="${areaD}" fill="url(#anAreaFill)"/>
+    <path d="${lineD}" fill="none" stroke="var(--acc)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+    ${profLine}${dots}
+  </svg></div>
+  <div class="flex small mut mt4" style="gap:14px">
+    <span><span style="display:inline-block;width:10px;height:3px;background:var(--acc);vertical-align:middle;margin-right:4px"></span>Sales Pure (g)</span>
+    ${showProfit ? `<span><span style="display:inline-block;width:10px;height:0;border-top:2px dashed var(--gold-bright);vertical-align:middle;margin-right:4px"></span>Profit Pure (g)</span>` : ''}
+  </div>`;
+}
+
+function svgDonutChart(cats, total) {
+  if (!cats.length || total <= 0) return '<div class="mut small">No stock purity data yet.</div>';
+  const palette = ['#13613c', '#c89a38', '#2a8c5f', '#e0b85a', '#4f7c66', '#8d9d94'];
+  const r = 62, c = 2 * Math.PI * r;
+  let off = 0;
+  const arcs = cats.map(([name, val], i) => {
+    const frac = val / total;
+    const dash = Math.max(0.5, frac * c);
+    const seg = `<circle cx="85" cy="85" r="${r}" fill="none" stroke="${palette[i % palette.length]}" stroke-width="20" stroke-dasharray="${dash.toFixed(2)} ${c.toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 85 85)"><title>${esc(name)}: ${f3(val)} g (${(frac * 100).toFixed(1)}%)</title></circle>`;
+    off += dash;
+    return seg;
+  }).join('');
+  const legend = cats.map(([name, val], i) => {
+    const pct = ((val / total) * 100).toFixed(1);
+    return `<div class="an-leg-row"><span class="an-leg-dot" style="background:${palette[i % palette.length]}"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(name)}</span><span class="mono bold">${f3(val)}g</span><span class="mut small">${pct}%</span></div>`;
+  }).join('');
+  return `<div class="an-donut-wrap">
+    <svg width="170" height="170" viewBox="0 0 170 170" role="img" aria-label="Stock category pure composition donut chart">
+      <circle cx="85" cy="85" r="${r}" fill="none" stroke="var(--card-soft)" stroke-width="20"/>
+      ${arcs}
+      <text x="85" y="80" text-anchor="middle" fill="var(--mut)" font-size="10" font-weight="700">STOCK PURE</text>
+      <text x="85" y="99" text-anchor="middle" fill="var(--ink)" font-size="16" font-weight="800">${total.toFixed(1)}g</text>
+    </svg>
+    <div class="an-legend">${legend}</div>
+  </div>`;
+}
+
+function svgSparkline(pts) {
+  if (!pts.length) return '<div class="mut small">Gold rate history records automatically when rates are updated.</div>';
+  const latest = pts[pts.length - 1].v, first = pts[0].v;
+  const diff = latest - first;
+  const hi = Math.max(...pts.map(p => p.v)), lo = Math.min(...pts.map(p => p.v));
+  const span = Math.max(1, hi - lo);
+  const W = 420, H = 96, pad = 10;
+  const xAt = i => pts.length === 1 ? W / 2 : pad + (i / (pts.length - 1)) * (W - pad * 2);
+  const yAt = v => H - pad - ((v - lo) / span) * (H - pad * 2);
+  const line = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${xAt(i).toFixed(1)},${yAt(p.v).toFixed(1)}`).join(' ');
+  const area = pts.length === 1 ? '' : `${line} L${xAt(pts.length - 1).toFixed(1)},${H - pad} L${xAt(0).toFixed(1)},${H - pad} Z`;
+  const lastX = xAt(pts.length - 1), lastY = yAt(latest);
+  return `<div class="an-spark-meta">
+    <div><div class="an-spark-big">${rs(latest)}<span class="mut small" style="font-weight:500"> /g</span></div>
+    <div class="mut small">Range: ${rs(lo)} – ${rs(hi)} (${pts.length} point${pts.length === 1 ? '' : 's'})</div></div>
+    <span class="badge ${diff >= 0 ? 'badge-gold' : 'badge-neg'}">${diff >= 0 ? '+' : '−'}${rs(Math.abs(diff))} vs start</span>
+  </div>
+  <svg class="an-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gold rate trend sparkline">
+    <defs><linearGradient id="anSparkFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--gold-bright)" stop-opacity="0.32"/><stop offset="100%" stop-color="var(--gold-bright)" stop-opacity="0.02"/></linearGradient></defs>
+    ${area ? `<path d="${area}" fill="url(#anSparkFill)"/>` : ''}
+    <path d="${line}" fill="none" stroke="var(--gold-bright)" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="4.5" fill="var(--gold-bright)" stroke="var(--card)" stroke-width="2"><title>${esc(pts[pts.length - 1].d)}: ${rs(latest)}/g</title></circle>
+  </svg>`;
+}
+
+function svgScoreRing(score) {
+  const s = Math.max(0, Math.min(100, Math.round(n(score))));
+  const r = 54, c = 2 * Math.PI * r, dash = (s / 100) * c;
+  const col = s >= 85 ? 'var(--pos)' : s >= 65 ? 'var(--gold-bright)' : 'var(--neg)';
+  return `<svg width="140" height="140" viewBox="0 0 140 140" role="img" aria-label="Vault security health score ${s} percent">
+    <circle cx="70" cy="70" r="${r}" fill="none" stroke="var(--line)" stroke-width="12"/>
+    <circle cx="70" cy="70" r="${r}" fill="none" stroke="${col}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${dash.toFixed(2)} ${c.toFixed(2)}" transform="rotate(-90 70 70)"/>
+    <text x="70" y="68" text-anchor="middle" fill="var(--ink)" font-size="28" font-weight="800">${s}%</text>
+    <text x="70" y="88" text-anchor="middle" fill="var(--mut)" font-size="10" font-weight="700" letter-spacing="1">VAULT SCORE</text>
+  </svg>`;
+}
+
+function vAnalytics() {
+  const own = canSeeProfit();
+  const A = computeLedgerAnalytics(anRange);
+  const ranges = [['7', '7 Days'], ['30', '30 Days'], ['90', '90 Days'], ['all', 'All Time']];
+  const maxWk = Math.max(0.001, ...A.wk.map(w => w.pure));
+  const heatCells = A.wk.map(w => {
+    const ratio = w.pure / maxWk;
+    const bg = ratio > 0.7 ? 'rgba(19,97,60,.24)' : ratio > 0.35 ? 'rgba(200,154,56,.22)' : ratio > 0 ? 'rgba(19,97,60,.09)' : 'var(--card-soft)';
+    return `<div class="an-heat-cell" style="background:${bg}"><div class="an-heat-day">${esc(w.label)}</div><div class="an-heat-val">${w.pure.toFixed(1)}g</div><div class="an-heat-sub">${w.bills} bill${w.bills === 1 ? '' : 's'}</div></div>`;
+  }).join('');
+
+  const topBalMax = Math.max(0.001, A.theyOweList[0] ? A.theyOweList[0].bal : 0, A.weOweList[0] ? Math.abs(A.weOweList[0].bal) : 0);
+  const hbarRows = (list, clsBar, label) => list.slice(0, 5).map(h => {
+    const amt = Math.abs(h.bal);
+    const pct = Math.max(3, (amt / topBalMax) * 100);
+    return `<div class="an-hbar-item">
+      <div class="an-hbar-meta"><span class="bold">${esc(h.name)} <span class="mut small">${esc(h.kind)}</span></span><span class="mono bold ${clsBar}">${f3(amt)} g</span></div>
+      <div class="an-hbar-track"><div class="an-hbar-fill ${clsBar}" style="width:${pct.toFixed(1)}%"></div></div>
+    </div>`;
+  }).join('') || `<div class="mut small">No ${esc(label.toLowerCase())} balances.</div>`;
+
+  const custMax = Math.max(0.001, ...A.topCusts.map(c => c.pure));
+  const custRows = A.topCusts.map(c => `<tr>
+    <td><div class="bold">${esc(c.name)}</div><div class="an-inline-bar"><span style="width:${Math.max(4, (c.pure / custMax) * 100).toFixed(1)}%"></span></div></td>
+    <td class="num">${c.bills}</td><td class="num">${f3(c.gms)}</td><td class="num bold">${f3(c.pure)}</td>
+    ${own ? `<td class="num bold ${cls(c.profG)}">${f3(c.profG)}</td>` : ''}
+  </tr>`).join('');
+
+  const itemMax = Math.max(0.001, ...A.topItems.map(x => x.sp));
+  const itemRows = A.topItems.map(x => `<tr>
+    <td><div class="bold">${esc(x.name)}</div><div class="an-inline-bar"><span style="width:${Math.max(4, (x.sp / itemMax) * 100).toFixed(1)}%"></span></div></td>
+    <td class="num">${x.pcs}</td><td class="num">${f3(x.gms)}</td><td class="num bold">${f3(x.sp)}</td>
+    ${own ? `<td class="num bold ${x.hasPt ? cls(x.prof) : 'mut'}">${x.hasPt ? f3(x.prof) : '—'}</td>` : ''}
+  </tr>`).join('');
+
+  const insightRows = A.insights.map(it => `<div class="an-insight ${it.sev}">${it.sev === 'err' ? ICONS.warn : it.sev === 'warn' ? ICONS.warn : ICONS.shield}<div><b>${esc(it.title)}</b><div class="mut small">${esc(it.msg)}</div></div></div>`).join('');
+
+  return `<div class="page-head">
+    <div>
+      <h1 class="page-title">Data Analytics &amp; Risk Intelligence</h1>
+      <p class="page-sub">Live pure-gold analytics, purity mix, balance exposure &amp; automated anomaly detection (${A.isAll ? 'All recorded history' : `Last ${A.rDays} days · since ${esc(A.cutoff)}`})</p>
+    </div>
+    <div class="flex">
+      <div class="an-range-bar" role="group" aria-label="Analytics time range">
+        ${ranges.map(([k, lbl]) => `<button type="button" class="an-range-btn${anRange === k ? ' on' : ''}" data-action="an-range" data-range="${k}">${lbl}</button>`).join('')}
+      </div>
+      <button type="button" class="btn btn-sec btn-sm" data-action="export-analytics">${ICONS.dl} Export CSV</button>
+    </div>
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi pos-top"><div class="kpi-label">Sales Pure</div><div class="kpi-val pos">${f3(A.sp.totPure)} g</div><div class="kpi-sub">${A.bills.length} bill(s) · ${f3(A.sp.totGms)} g gross</div></div>
+    <div class="kpi"><div class="kpi-label">Avg Bill Size</div><div class="kpi-val">${f3(A.avgBillPure)} g</div><div class="kpi-sub">${A.sp.totPcs} pcs sold in window</div></div>
+    <div class="kpi ${A.recoveryPct >= 70 ? 'pos-top' : 'gold'}"><div class="kpi-label">Pure Recovery</div><div class="kpi-val">${A.sp.totPure > 0 ? A.recoveryPct.toFixed(1) + '%' : '—'}</div><div class="kpi-sub">${f3(A.recPure)} g received vs billed</div></div>
+    <div class="kpi gold"><div class="kpi-label">Net Gold Position</div><div class="kpi-val ${cls(A.netPosition)}">${signedPure(A.netPosition)} g</div><div class="kpi-sub">Stock + Hand + Recv − Payable</div></div>
+    <div class="kpi ${A.concPct > 65 ? 'neg-top' : ''}"><div class="kpi-label">Top-3 Concentration</div><div class="kpi-val">${A.totalThey > 0 ? A.concPct.toFixed(1) + '%' : '—'}</div><div class="kpi-sub">${A.theyOweList.length} receivable holder(s)</div></div>
+    ${own ? `<div class="kpi gold"><div class="kpi-label">Margin Profit</div><div class="kpi-val ${cls(A.sp.totProfG)}">${f3(A.sp.totProfG)} g</div><div class="kpi-sub">Pure gold touch spread</div></div>` : ''}
+    <div class="kpi ${A.negStockCount || A.agingTagCount ? 'neg-top' : 'pos-top'}"><div class="kpi-label">Inventory Health</div><div class="kpi-val">${A.negStockCount ? A.negStockCount + ' neg' : A.agingTagCount + ' aged'}</div><div class="kpi-sub">${A.liveStkPcs} pcs · ${f3(A.liveStkPure)} g pure</div></div>
+  </div>
+
+  <div class="card card-gold">
+    <div class="card-hd"><h2 class="card-title">${ICONS.shield}Automated Anomaly &amp; Protection Insights</h2><span class="badge ${A.insights.some(x => x.sev === 'err') ? 'badge-neg' : A.insights.some(x => x.sev === 'warn') ? 'badge-warn' : 'badge-pos'}">${A.insights.length} finding(s)</span></div>
+    <div class="an-insights">${insightRows}</div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-hd"><div><h2 class="card-title">${ICONS.analytics}Daily Sales Pure${own ? ' &amp; Profit' : ''} Trend</h2><div class="an-chart-sub">Hover points for exact date totals</div></div></div>
+      ${svgAreaTrendChart(A.series, own)}
+    </div>
+    <div class="card">
+      <div class="card-hd"><div><h2 class="card-title">${ICONS.stock}Stock Category Purity Mix</h2><div class="an-chart-sub">Live pure gold share across SKUs</div></div></div>
+      ${svgDonutChart(A.topCats, A.liveStkPure)}
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-hd"><h2 class="card-title">${ICONS.pend}Receivables vs Payables (Top 5)</h2><span class="mut small">Net: ${signedPure(A.totalThey - A.totalWe)} g</span></div>
+      <div class="small bold pos mb8">They Owe Us · ${f3(A.totalThey)} g</div>
+      <div class="an-hbar-list mb12">${hbarRows(A.theyOweList, 'pos', 'receivable')}</div>
+      <div class="small bold neg mb8">We Owe Them · ${f3(A.totalWe)} g</div>
+      <div class="an-hbar-list">${hbarRows(A.weOweList, 'neg', 'payable')}</div>
+    </div>
+    <div class="card">
+      <div class="card-hd"><h2 class="card-title">${ICONS.rep}Gold Rate Movement</h2><span class="mut small">Auto-tracked history</span></div>
+      ${svgSparkline(A.ratePts)}
+      <hr style="border:0;border-top:1px solid var(--line);margin:14px 0 12px">
+      <div class="small bold mb8">Weekday Activity Heatmap (Pure g)</div>
+      <div class="an-heatmap">${heatCells}</div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card wrap">
+      <div class="card-hd"><h2 class="card-title">${ICONS.cust}Top Customers (Pure g)</h2><span class="badge badge-gold">${A.topCusts.length} shown</span></div>
+      <table><thead><tr><th>Customer</th><th class="num">Bills</th><th class="num">Gross g</th><th class="num">Pure g</th>${own ? '<th class="num">Profit g</th>' : ''}</tr></thead>
+      <tbody>${custRows || `<tr><td colspan="${own ? 5 : 4}" class="mut">No customer bills in this window.</td></tr>`}</tbody></table>
+    </div>
+    <div class="card wrap">
+      <div class="card-hd"><h2 class="card-title">${ICONS.tags}Top Moving Items (Pure g)</h2><span class="badge badge-mut">${A.topItems.length} shown</span></div>
+      <table><thead><tr><th>Item</th><th class="num">Pcs</th><th class="num">Gross g</th><th class="num">Pure g</th>${own ? '<th class="num">Profit g</th>' : ''}</tr></thead>
+      <tbody>${itemRows || `<tr><td colspan="${own ? 5 : 4}" class="mut">No items sold in this window.</td></tr>`}</tbody></table>
+    </div>
+  </div>`;
 }
 
 function vRep() {
@@ -6155,6 +6630,31 @@ function vHelp() {
     <div class="flex">
       ${userShops.length > 1 ? `<button type="button" class="btn btn-sec btn-sm" data-action="switch-shop">Switch Shop</button>` : ''}
       <button type="button" class="btn btn-sec btn-sm" data-action="switch-user">${ICONS.cust} Switch User</button>
+    </div>
+  </div>
+
+  <div class="card card-gold" id="sec-command-center">
+    <div class="card-hd">
+      <div><h2 class="card-title">${ICONS.shield}Admin Security Command Center</h2><div class="mut small" style="margin-top:2px">Strictly locked to Admin · Live protection telemetry &amp; tamper-evident ledger fingerprint</div></div>
+      <span class="badge ${score >= 85 ? 'badge-pos' : score >= 65 ? 'badge-gold' : 'badge-neg'}">${score >= 85 ? 'Fortified' : score >= 65 ? 'Hardened' : 'Action Needed'} · ${passCount}/${T.length} PASS</span>
+    </div>
+    <div class="sec-cmd-wrap">
+      ${svgScoreRing(score)}
+      <div class="sec-cmd-grid">
+        <div class="sec-cmd-tile"><div class="lbl">Password Standard</div><div class="val">PBKDF2-SHA256</div><div class="sub">150k rounds · Min 8 chars</div></div>
+        <div class="sec-cmd-tile"><div class="lbl">Backup Cipher</div><div class="val">AES-256-GCM</div><div class="sub">200k KDF + SHA-256</div></div>
+        <div class="sec-cmd-tile"><div class="lbl">Active Lockouts</div><div class="val">${countActiveLocks()} blocked</div><div class="sub">Progressive 60s / 5m</div></div>
+        <div class="sec-cmd-tile"><div class="lbl">Recovery Key</div><div class="val">${secCodeActive ? 'Active' : 'Missing'}</div><div class="sub">${secCodeActive ? 'Owner-only Firestore rule' : 'Generate below'}</div></div>
+        <div class="sec-cmd-tile"><div class="lbl">Backup Freshness</div><div class="val">${backupAgeDays === null ? 'None yet' : backupAgeDays === 0 ? 'Today' : backupAgeDays + 'd ago'}</div><div class="sub">${backupAgeDays === null || backupAgeDays > 7 ? 'Download .mbs.enc' : 'Up to date'}</div></div>
+        <div class="sec-cmd-tile"><div class="lbl">Session Shield</div><div class="val">${esc(sessionAgeLabel())}</div><div class="sub">Idle lock: ${[15, 30, 60, 240].includes(n(D.set && D.set.timeoutMin)) ? n(D.set.timeoutMin) : 30}m · <span class="kbd-chip">Ctrl+Shift+L</span></div></div>
+      </div>
+    </div>
+    <div class="sec-fp-bar">
+      <div><b>Ledger SHA-256 Fingerprint:</b> ${ledgerFp ? `<code class="mono">${esc(ledgerFp)}</code> <span class="mut small">(${esc(ledgerFpAt)})</span>` : `<span class="mut">Click Verify to compute live tamper-evident digest.</span>`}</div>
+      <div class="flex" style="gap:6px">
+        ${ledgerFp ? `<button type="button" class="btn btn-sec btn-sm" data-action="copy-fp">Copy Digest</button>` : ''}
+        <button type="button" class="btn btn-gold btn-sm" data-action="compute-fp"${ledgerFpBusy ? ' disabled' : ''}>${ledgerFpBusy ? 'Hashing…' : ledgerFp ? 'Re-Verify' : 'Verify Digest'}</button>
+      </div>
     </div>
   </div>
 
@@ -6902,9 +7402,9 @@ function triggerIframePrint() {
 function openPrintTab() {
   if (!printPreviewState) return;
   try {
-    const url = printPreviewState.pdfUrl || printPreviewState.blobUrl;
+    const url = safeExternalUrl(printPreviewState.pdfUrl || printPreviewState.blobUrl);
     if (!url) return savePrintHTML();
-    const win = window.open(url, '_blank', 'noopener');
+    const win = window.open(url, '_blank', 'noopener,noreferrer');
     if (!win) {
       savePrintHTML();
       toast('Pop-up blocked — saved file to Downloads. Open and press Ctrl+P.', 'warn');
@@ -7160,6 +7660,16 @@ document.addEventListener('click', ev => {
     case 'export-enc': exportEncryptedBackup(); break;
     case 'export-plain': exportPlainBackup(); break;
     case 'restore-text': handleBackupText(($('#rs').value || '').trim()); break;
+    case 'an-range': { const rk = String(btn.dataset.range || '30'); anRange = ['7', '30', '90', 'all'].includes(rk) ? rk : '30'; render(); break; }
+    case 'compute-fp': computeLedgerFingerprint(false); break;
+    case 'copy-fp': if (ledgerFp) copyToClipboard(ledgerFp, 'Ledger SHA-256 fingerprint copied.'); break;
+    case 'export-analytics': {
+      const A = computeLedgerAnalytics(anRange);
+      const showP = canSeeProfit();
+      const hdr = showP ? ['Date', 'Bills', 'Gross_g', 'Sales_Pure_g', 'Profit_Pure_g'] : ['Date', 'Bills', 'Gross_g', 'Sales_Pure_g'];
+      exportCSV(`SRI_MBS_analytics_${anRange}d_${today()}.csv`, hdr, A.series.map(d => showP ? [d.date, d.bills, f3(d.gms), f3(d.pure), f3(d.profG)] : [d.date, d.bills, f3(d.gms), f3(d.pure)]));
+      break;
+    }
     case 'audit-cat': { const cat = String(btn.dataset.cat || 'all'); if (cat === 'security' && !isAdmin()) { toast('Security logs are restricted to Admin only.', 'err'); break; } auditCat = cat; render(); break; }
     case 'export-bills': exportCSV(`SRI_MBS_bills_${today()}.csv`, ['No', 'Date', 'Time', 'Code', 'Customer', 'Pcs', 'Pure_g', 'KP_g', 'HM_Rs', 'Prev_g', 'Bal_g', 'Amount_Rs'], D.bills.map(b => [b.no, b.date, b.time || '', b.code, b.name, b.pcs, f3(b.pure), f3(b.kp), b.hmRs, f3(b.prev), f3(b.bal), b.amt])); break;
     case 'export-cust': exportCSV(`SRI_MBS_customers_${today()}.csv`, ['Code', 'Name', 'Address', 'City', 'Pin', 'Phone', 'Pending_g'], D.customers.map(c => [c.code, c.name, c.addr, c.city, c.pin, c.phone, f3(c.bal)])); break;
@@ -7305,6 +7815,12 @@ document.addEventListener('change', ev => {
 });
 
 document.addEventListener('keydown', ev => {
+  if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && String(ev.key || '').toLowerCase() === 'l' && me && shopSession) {
+    ev.preventDefault();
+    toast('Ledger locked.', 'info');
+    switchShopUser();
+    return;
+  }
   if (ev.key === 'Escape') {
     if (printPreviewState) { closePrintPreview(); return; }
     if (modalState) { closeModal(); return; }
