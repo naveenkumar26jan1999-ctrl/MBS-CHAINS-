@@ -1,6 +1,6 @@
 // Minimal network-first Service Worker for PWA installability (Chrome / Edge / Mobile).
 // Always prefers live network responses so ledger updates appear immediately.
-const CACHE_NAME = 'smd-mbs-24-shell-v3';
+const CACHE_NAME = 'smd-mbs-24-shell-v4';
 const SHELL_URLS = ['./', './index.html', './manifest.webmanifest', './public/icon-192.png', './public/icon-512.png'];
 
 self.addEventListener('install', event => {

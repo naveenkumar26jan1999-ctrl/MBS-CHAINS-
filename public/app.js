@@ -1213,7 +1213,7 @@ const SESSION_KEY = 'SMBS_USER_SESSION_V1';
 const LOCK_KEY = 'SMBS_LOCK_V1';
 const DUMMY_SALT_HEX = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
 const PBKDF2_ITERS = 150000;
-const APP_VERSION = '2.20.0';
+const APP_VERSION = '2.21.0';
 const APP_UPDATED = '2026-12-31';
 const MAX_SESSION_MS = 12 * 60 * 60 * 1000;
 let lastActivityTs = Date.now();
@@ -2739,47 +2739,34 @@ async function handleSignOut() {
 }
 
 function vaultWrap(inner) {
-  return `<div class="auth-shell"><div class="auth-grid-shell">
-    <aside class="auth-showcase" aria-label="SRI MBS CHAINS Vault Security Overview">
-      <div class="auth-showcase-top">
-        <div class="auth-seal"><img class="logo" alt="SRI MBS CHAINS crest" src="${esc(LOGO_DATA)}"></div>
-        <h1>SRI MBS CHAINS</h1>
-        <div class="vault-sub">SMD-MBS-24 · Sovereign Gold Ledger</div>
-        <p class="vault-lead">Precision pure-gold wholesale accounting, live multi-PC cloud sync, barcode inventory, and executive analytics engineered for high-trust bullion houses.</p>
-      </div>
-      <div class="auth-pillars">
-        <div class="auth-pillar"><b>AES-256-GCM Backups</b><span>Authenticated encryption with SHA-256 integrity verification.</span></div>
-        <div class="auth-pillar"><b>PBKDF2-SHA256 Auth</b><span>150,000-round salted hashes with progressive brute-force lockout.</span></div>
-        <div class="auth-pillar"><b>Admin-Only Vault</b><span>Sync, recovery keys, audit security &amp; user controls locked to Admin.</span></div>
-        <div class="auth-pillar"><b>Live Data Analytics</b><span>Pure-gold trendlines, stock purity mix &amp; anomaly intelligence.</span></div>
-      </div>
-      <div class="auth-foot-meta">
-        <span>Version ${esc(APP_VERSION)}</span>
-        <span>Zero-CDN · Strict CSP</span>
-      </div>
-    </aside>
-    <div class="auth-pane">${inner}</div>
+  return `<div class="auth-shell"><div class="auth-vault-card">
+    <div class="auth-vault-hd">
+      <div class="auth-vault-seal"><img class="logo" alt="SRI MBS CHAINS crest" src="${esc(LOGO_DATA)}"></div>
+      <h1>SRI MBS CHAINS</h1>
+      <div class="auth-vault-eyebrow">SMD-MBS-24 · Gold Wholesale Ledger</div>
+    </div>
+    <div class="auth-vault-body">${inner}</div>
+    <div class="auth-vault-ft">
+      <span>Version ${esc(APP_VERSION)}</span>
+      <span>Zero-CDN · Strict CSP</span>
+    </div>
   </div></div>`;
 }
 function authHTML() {
   if (cloudInitErr) {
     return vaultWrap(`<div class="auth-card">
-      <div class="auth-brand"><div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div><h2>SRI MBS CHAINS</h2><p>Gold Chain Wholesale Ledger</p></div>
+      <div class="auth-step-head"><p>Authorized Office Access</p></div>
       <div class="alert alert-err">${ICONS.warn}<div>${esc(cloudInitErr)}</div></div>
     </div>`);
   }
   if (authLoading || !cloudReady) {
     return vaultWrap(`<div class="auth-card">
-      <div class="auth-brand"><div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div><h2>SRI MBS CHAINS</h2><p>Connecting…</p></div>
+      <div class="auth-step-head"><p>Connecting to cloud vault…</p></div>
     </div>`);
   }
   if (!authUser) {
     return vaultWrap(`<div class="auth-card">
-      <div class="auth-brand">
-        <div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div>
-        <h2>SRI MBS CHAINS</h2>
-        <p>Gold Chain Wholesale Ledger</p>
-      </div>
+      <div class="auth-step-head"><p>Sign in with your authorized Google Email to connect this office PC.</p></div>
       <div class="vault-note">${ICONS.lock}<div><b>Step 1 · Cloud Data Sharing.</b> Connect this PC with an authorized Google Email ID (Admin, Owner, or Manager) to share the same cloud ledger live. After connecting, sign in with your <b>User ID &amp; Password</b>.</div></div>
       ${authErr ? `<div class="alert alert-err" role="alert">${ICONS.warn}<div>${esc(authErr)}</div></div>` : ''}
       <button id="googleSignInBtn" type="button" class="google-btn" data-action="google-signin">${GOOGLE_G_SVG}<span>Connect PC with Google Email</span></button>
@@ -2788,7 +2775,7 @@ function authHTML() {
   }
   if (shopLoading) {
     return vaultWrap(`<div class="auth-card">
-      <div class="auth-brand"><div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div><h2>SRI MBS CHAINS</h2><p>Loading shared ledgers for ${esc(authUser.email || '')}…</p></div>
+      <div class="auth-step-head"><p>Loading shared ledgers for ${esc(authUser.email || '')}…</p></div>
     </div>`);
   }
   if (!activeShopId && userShops.length > 0) {
@@ -2797,7 +2784,7 @@ function authHTML() {
       <span class="badge ${s._role === 'owner' ? 'badge-pos' : 'badge-gold'}">${esc(s._role === 'owner' ? 'Primary Email' : 'Shared Email')}</span>
     </button>`).join('');
     return vaultWrap(`<div class="auth-card">
-      <div class="auth-brand"><div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div><h2>Choose Shop Ledger</h2><p>Cloud email: ${esc(authUser.email || '')}</p></div>
+      <div class="auth-step-head"><h2>Choose Shop Ledger</h2><p>Cloud email: ${esc(authUser.email || '')}</p></div>
       ${authErr ? `<div class="alert alert-err" role="alert">${ICONS.warn}<div>${esc(authErr)}</div></div>` : ''}
       <div class="shop-list">${cards}</div>
       <div class="flex mt12">
@@ -2808,11 +2795,7 @@ function authHTML() {
   }
   if (!activeShopId) {
     return vaultWrap(`<div class="auth-card">
-      <div class="auth-brand">
-        <div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div>
-        <h2>Join Shared Ledger</h2>
-        <p>Cloud email: <b>${esc(authUser.email || '')}</b></p>
-      </div>
+      <div class="auth-step-head"><h2>Join Shared Ledger</h2><p>Cloud email: <b>${esc(authUser.email || '')}</b></p></div>
       <div class="vault-note">${ICONS.cust}<div>No shared shop ledger is linked to this email yet. Ask your <b>Admin</b> to open <b>Sync &amp; Security → Share Data Between Emails</b> and add the email below, then click <b>Refresh / Check Access</b>.<br><span class="mut">Uses shared Firebase cloud storage — <b>0 KB</b> taken from your personal Gmail / Google Drive.</span></div></div>
       <div class="share-link-box">
         <code>${esc(authUser.email || '')}</code>
@@ -2835,12 +2818,12 @@ function authHTML() {
   }
   if (!shopUsersLoaded) {
     return vaultWrap(`<div class="auth-card">
-      <div class="auth-brand"><div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div><h2>SRI MBS CHAINS</h2><p>Loading User ID accounts…</p></div>
+      <div class="auth-step-head"><p>Loading User ID accounts…</p></div>
     </div>`);
   }
   if (shopUsersErr) {
     return vaultWrap(`<div class="auth-card">
-      <div class="auth-brand"><div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div><h2>SRI MBS CHAINS</h2></div>
+      <div class="auth-step-head"><h2>Unable to Load Accounts</h2></div>
       <div class="alert alert-err" role="alert">${ICONS.warn}<div>${esc(shopUsersErr)}</div></div>
       <div class="flex mt12">
         ${userShops.length > 1 ? `<button type="button" class="btn btn-sec btn-sm grow" data-action="switch-shop">Switch Shop</button>` : ''}
@@ -2851,17 +2834,13 @@ function authHTML() {
   if (shopUsers.length === 0) {
     if (!isGoogleOwner()) {
       return vaultWrap(`<div class="auth-card">
-        <div class="auth-brand"><div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div><h2>Setup Pending</h2><p>Connected via ${esc(authUser.email || '')}</p></div>
+        <div class="auth-step-head"><h2>Setup Pending</h2><p>Connected via ${esc(authUser.email || '')}</p></div>
         <div class="vault-note">${ICONS.lock}<div>The shop admin has not created the initial <b>Admin User ID &amp; Password</b> yet. Ask the admin to sign in on the owner PC once to finish setup.</div></div>
         <div class="conn-bar"><span>Email: ${esc(authUser.email || '')}</span><button type="button" class="btn btn-sec btn-sm" data-action="sign-out">Disconnect</button></div>
       </div>`);
     }
     return vaultWrap(`<div class="auth-card">
-      <div class="auth-brand">
-        <div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div>
-        <h2>Create Admin Login</h2>
-        <p>Set your full-control User ID &amp; Password to open the ledger</p>
-      </div>
+      <div class="auth-step-head"><h2>Create Admin Login</h2><p>Set your full-control User ID &amp; Password</p></div>
       <div class="vault-note">${ICONS.help}<div>Your Google Email (<b>${esc(authUser.email || '')}</b>) handles cloud sharing across PCs. Create your <b>Admin User ID &amp; Password</b> below; after this, you can add <b>Owner</b>, <b>Manager</b>, and <b>Staff</b> IDs under <b>Sync &amp; Security</b>.</div></div>
       ${userLoginErr ? `<div class="alert alert-err" role="alert">${ICONS.warn}<div>${esc(userLoginErr)}</div></div>` : ''}
       <form data-submit="setup-owner">
@@ -2883,11 +2862,7 @@ function authHTML() {
   }
   if (shopSession && shopSession.forceChange) {
     return vaultWrap(`<div class="auth-card">
-      <div class="auth-brand">
-        <div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div>
-        <h2>Change Password</h2>
-        <p>User ID: <b class="mono">${esc(shopSession.username)}</b> (${esc(roleLabel(shopSession.role))})</p>
-      </div>
+      <div class="auth-step-head"><h2>Change Password</h2><p>User ID: <b class="mono">${esc(shopSession.username)}</b> (${esc(roleLabel(shopSession.role))})</p></div>
       <div class="vault-note">${ICONS.warn}<div>Please set a new personal password before opening the shop ledger.</div></div>
       ${userLoginErr ? `<div class="alert alert-err" role="alert">${ICONS.warn}<div>${esc(userLoginErr)}</div></div>` : ''}
       <form data-submit="force-pass">
@@ -2904,11 +2879,7 @@ function authHTML() {
     </div>`);
   }
   return vaultWrap(`<div class="auth-card">
-    <div class="auth-brand">
-      <div class="auth-logo-wrap"><img class="logo" alt="SRI MBS CHAINS logo" src="${esc(LOGO_DATA)}"></div>
-      <h2>SRI MBS CHAINS</h2>
-      <p>Sign in with your User ID &amp; Password</p>
-    </div>
+    <div class="auth-step-head"><p>Sign in with your User ID &amp; Password</p></div>
     ${userLoginErr ? `<div class="alert alert-err" role="alert">${ICONS.warn}<div>${esc(userLoginErr)}</div></div>` : ''}
     <form data-submit="user-login">
       <label class="fl" for="loginUser">User ID</label>
@@ -2944,6 +2915,13 @@ const TABS = Object.freeze([
   Object.freeze(['help', 'Sync & Security', 'help'])
 ]);
 
+function officeDateLabel() {
+  try {
+    return new Date().toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short' });
+  } catch { return today(); }
+}
+const SHORTCUT_MAP = Object.freeze({ '1': 'bill', '2': 'bills', '3': 'cust', '4': 'pend', '5': 'rec', '6': 'stock', '7': 'tags', '8': 'srep', '9': 'daily', '0': 'analytics' });
+const TAB_HINT = Object.freeze({ bill: 'Alt+1', bills: 'Alt+2', cust: 'Alt+3', pend: 'Alt+4', rec: 'Alt+5', stock: 'Alt+6', tags: 'Alt+7', srep: 'Alt+8', daily: 'Alt+9', analytics: 'Alt+0' });
 function renderHeader() {
   const hdr = $('#appHeader');
   if (!hdr) return;
@@ -2960,7 +2938,8 @@ function renderHeader() {
       else { lbl = 'My Password'; iconKey = 'lock'; }
     }
     const isCur = tab === id || (id === 'bills' && tab === 'inv');
-    return `<button type="button" role="tab" aria-selected="${isCur}"${isCur ? ' aria-current="page"' : ''} class="nav-btn${isCur ? ' on' : ''}" data-action="go" data-tab="${id}">${ICONS[iconKey]}<span>${esc(lbl)}</span></button>`;
+    const hint = TAB_HINT[id] ? ` title="${esc(lbl)} (${TAB_HINT[id]})"` : '';
+    return `<button type="button" role="tab" aria-selected="${isCur}"${isCur ? ' aria-current="page"' : ''}${hint} class="nav-btn${isCur ? ' on' : ''}" data-action="go" data-tab="${id}">${ICONS[iconKey]}<span>${esc(lbl)}</span></button>`;
   }).join('');
   const pillCls = `save-pill ${(syncBusy || syncState === 'saving') ? 'saving' : syncState === 'error' ? 'err' : ''}`;
   const pillHtml = adm
@@ -2975,6 +2954,7 @@ function renderHeader() {
       </div>
     </div>
     <div class="header-actions">
+      <span class="office-date-pill" title="Active office business date">${ICONS.daily}<span>${esc(officeDateLabel())}</span></span>
       <button type="button" class="rate-pill" data-action="go" data-tab="rep" title="Gold rate & making charge settings">
         <span class="rate-dot"></span><span>${rs(SET().rate)}/g</span><span class="mut">· HM ₹${SET().hm}</span>
       </button>
@@ -3357,6 +3337,7 @@ function vBills() {
   return `<div class="page-head">
     <div><h1 class="page-title">Bills</h1><p class="page-sub">${list.length} bill(s) shown · Total pure ${f3(totPure)} g${own ? ` · Profit ${f3(totProf)} g` : ''}</p></div>
     <div class="flex">
+      <button type="button" class="btn btn-sec btn-sm" data-action="copy-bills-sum">Copy Summary</button>
       <button type="button" class="btn btn-sec btn-sm" data-action="export-bills">${ICONS.dl} Export CSV</button>
       <button type="button" class="btn btn-sm" data-action="go" data-tab="bill">${ICONS.plus} New Bill</button>
     </div>
@@ -3848,6 +3829,7 @@ function vPend() {
   return `<div class="page-head">
     <div><h1 class="page-title">Pending Accounts &amp; Dealers</h1><p class="page-sub">Yesterday baseline: ${esc(D.asOf)} · ${active.length} active balance(s) · ${D.pending.length} dealer(s)</p></div>
     <div class="flex" style="flex-wrap:wrap;gap:6px">
+      <button type="button" class="btn btn-sec btn-sm" data-action="copy-pend-sum">Copy Summary</button>
       <button type="button" class="btn btn-gold btn-sm" data-action="print-pend">${ICONS.print} Print Holders &amp; Pending</button>
       <button type="button" class="btn btn-sec btn-sm" data-action="export-pend">${ICONS.dl} Export CSV</button>
     </div>
@@ -4765,9 +4747,12 @@ function printPendingReport() {
   const rec = pureReconcile(dt, dd);
   const bills = D.bills.filter(b => b.date === dt);
   const bodyHTML = `<div id="pendPrint">
-    <div class="page-head">
-      <div><h1 class="page-title">${esc(SET().name || 'SRI MBS CHAINS')} — Pending &amp; Holders Report</h1><p class="page-sub">Date: ${esc(dt)} · Yesterday baseline: ${esc(D.asOf)} · Hand Pure: ${f3(rec.handT)} g · Stock Pure: ${f3(rec.tp)} g</p></div>
-    </div>
+    ${reportHeroHTML({ title: 'Pending & Holders Statement', sub: `Date: ${dt} · Baseline: ${D.asOf} · Hand Pure: ${f3(rec.handT)} g · Stock Pure: ${f3(rec.tp)} g`, badge: 'Pure Gold Only', stats: [
+      { label: 'They Owe Us', val: `${f3(rec.theyT)} g`, sub: `Yesterday ${f3(rec.theyY)} g` },
+      { label: 'We Owe Them', val: `${f3(rec.weT)} g`, sub: `Yesterday ${f3(rec.weY)} g` },
+      { label: 'Net Pending', val: `${signedPure(rec.pendT)} g`, sub: 'They minus we' },
+      { label: 'After We Owe', val: `${signedPure(rec.afterWeOweT)} g`, sub: 'Stock + Hand − We Owe' }
+    ] })}
     <div class="kpi-grid">
       <div class="kpi pos-top"><div class="kpi-label">They Owe Us</div><div class="kpi-val pos">${f3(rec.theyT)} g</div><div class="kpi-sub">Yesterday ${f3(rec.theyY)} g</div></div>
       <div class="kpi neg-top"><div class="kpi-label">We Owe Them</div><div class="kpi-val neg">${f3(rec.weT)} g</div><div class="kpi-sub">Yesterday ${f3(rec.weY)} g</div></div>
@@ -4848,6 +4833,49 @@ function salesOn(d, bills) {
   return salesProfitCard(bills, `Sales & Profit on ${d}`, false);
 }
 
+function reportHeroHTML({ title, sub, badge = '', stats = [] }) {
+  const sHtml = stats.length ? `<div class="rep-hero-stats">${stats.map(s => `<div class="rep-hero-stat"><div class="lbl">${esc(s.label)}</div><div class="val">${esc(s.val)}</div>${s.sub ? `<div class="sub">${esc(s.sub)}</div>` : ''}</div>`).join('')}</div>` : '';
+  return `<div class="rep-hero">
+    <div class="rep-hero-top">
+      <div>
+        <div class="rep-hero-brand">${esc(SET().name || 'SRI MBS CHAINS')} · SMD-MBS-24</div>
+        <h2>${esc(title)}</h2>
+        ${sub ? `<div class="rep-hero-sub">${esc(sub)}</div>` : ''}
+      </div>
+      ${badge ? `<span class="rep-hero-badge">${esc(badge)}</span>` : ''}
+    </div>
+    ${sHtml}
+  </div>`;
+}
+function pureFlowStripHTML({ yp, ap, sp, xp, tp }) {
+  const maxP = Math.max(0.001, Math.abs(n(yp)), Math.abs(n(ap)), Math.abs(n(sp)), Math.abs(n(xp)), Math.abs(n(tp)));
+  const pct = v => Math.max(v > 0 ? 4 : 0, Math.min(100, (Math.abs(n(v)) / maxP) * 100)).toFixed(1);
+  return `<div class="rep-flow-strip" aria-label="Pure gold stock movement flow">
+    <div class="rep-flow-cell"><div class="lbl">Opening Pure</div><div class="val">${f3(yp)} g</div><div class="rep-flow-bar open"><span style="width:${pct(yp)}%"></span></div></div>
+    <div class="rep-flow-cell"><div class="lbl">+ Added Pure</div><div class="val pos">+${f3(ap)} g</div><div class="rep-flow-bar add"><span style="width:${pct(ap)}%"></span></div></div>
+    <div class="rep-flow-cell"><div class="lbl">− Sold Pure</div><div class="val neg">−${f3(sp)} g</div><div class="rep-flow-bar sale"><span style="width:${pct(sp)}%"></span></div></div>
+    <div class="rep-flow-cell"><div class="lbl">Reddish Pure</div><div class="val warn">${f3(xp)} g</div><div class="rep-flow-bar red"><span style="width:${pct(xp)}%"></span></div></div>
+    <div class="rep-flow-cell"><div class="lbl">Closing Pure</div><div class="val gold-txt">${f3(tp)} g</div><div class="rep-flow-bar close"><span style="width:${pct(tp)}%"></span></div></div>
+  </div>`;
+}
+function copyDayPureSummary(dt) {
+  const dd = dayData(dt);
+  const pr = pureReconcile(dt, dd);
+  const hasG = dd && dd.groups.length;
+  const tp = hasG ? sumG(dd.groups, 'tp') : 0;
+  const yp = hasG ? sumG(dd.groups, 'yp') : 0;
+  const ap = hasG ? sumG(dd.groups, 'ap') : 0;
+  const sp = hasG ? sumG(dd.groups, 'sp') : 0;
+  const lines = [
+    `${SET().name || 'SRI MBS CHAINS'} — Pure Summary (${dt})`,
+    `Opening Pure: ${f3(yp)} g | Added: +${f3(ap)} g | Sold: -${f3(sp)} g`,
+    `Closing Stock Pure: ${f3(tp)} g | Hand Pure: ${f3(pr.handT)} g`,
+    `They Owe Us: ${f3(pr.theyT)} g | We Owe Them: ${f3(pr.weT)} g`,
+    `Balance After We Owe: ${signedPure(pr.afterWeOweT)} g`
+  ];
+  if (canSeeProfit()) lines.push(`Net Profit (Pure Added): ${signedPure(pr.netProfit)} g`);
+  copyToClipboard(lines.join('\n'), 'Pure-gold summary copied for office/WhatsApp!');
+}
 function vSRep() {
   const own = canSeeProfit();
   const d = rdate || today(), dd = dayData(d), bills = D.bills.filter(b => b.date === d);
@@ -4868,15 +4896,23 @@ function vSRep() {
       <td class="num">${g.xq || ''}</td><td class="num">${g.xw ? f3(g.xw) : ''}</td><td class="num">${g.xp ? f3(g.xp) : ''}</td>
       <td class="num bold">${g.tq}</td><td class="num bold">${f3(g.tg)}</td><td class="num">${f3(g.tp)}</td>
     </tr>`).join('');
-    body = `<div class="kpi-grid">
+    const heroStats = [
+      { label: 'Today Pure', val: `${f3(tp)} g`, sub: `${tq} pcs · ${f3(tg)} g gross` },
+      { label: 'Hand Pure', val: `${f3(pr.handT)} g`, sub: `Physical: ${f3(pr.physT)} g` },
+      { label: 'After We Owe', val: `${signedPure(pr.afterWeOweT)} g`, sub: `We Owe ${f3(pr.weT)} g` }
+    ];
+    if (own) heroStats.push({ label: 'Net Pure Profit', val: `${signedPure(pr.netProfit)} g`, sub: 'Today Net − Yesterday Net' });
+    body = `${reportHeroHTML({ title: `Stock Report · ${d}`, sub: 'Pure-gold stock ledger, physical balance & reconciliation (g only)', badge: dd.mode === 'auto' ? 'Auto Entry Date' : dd.live ? 'Open Day' : 'Closed Day', stats: heroStats })}
+    ${pureFlowStripHTML({ yp, ap, sp, xp, tp })}
+    <div class="kpi-grid">
       <div class="kpi"><div class="kpi-label">Yesterday Pcs</div><div class="kpi-val">${yq}</div><div class="kpi-sub">Opening stock</div></div>
       <div class="kpi pos-top"><div class="kpi-label">Today Pcs</div><div class="kpi-val pos">${tq}</div><div class="kpi-sub">+${aq} added · −${sq} sold</div></div>
       <div class="kpi"><div class="kpi-label">Yesterday Weight</div><div class="kpi-val">${f3(yg)} g</div><div class="kpi-sub">Opening weight</div></div>
       <div class="kpi gold"><div class="kpi-label">Today Weight</div><div class="kpi-val">${f3(tg)} g</div><div class="kpi-sub">+${f3(aw)} g added</div></div>
       <div class="kpi"><div class="kpi-label">Yesterday Pure</div><div class="kpi-val">${f3(yp)} g</div><div class="kpi-sub">Opening pure</div></div>
-      <div class="kpi pos-top"><div class="kpi-label">Today Pure</div><div class="kpi-val pos">${f3(tp)} g</div><div class="kpi-sub">+${f3(ap)} g added${sp ? ` · −${f3(sp)} g sold` : ''}</div></div>
+      <div class="kpi pos-top radiant"><div class="kpi-label">Today Pure</div><div class="kpi-val pos">${f3(tp)} g</div><div class="kpi-sub">+${f3(ap)} g added${sp ? ` · −${f3(sp)} g sold` : ''}</div></div>
       <div class="kpi ${pr.afterWeOweT >= 0 ? 'pos-top' : 'neg-top'}"><div class="kpi-label">After Paying We Owe</div><div class="kpi-val ${cls(pr.afterWeOweT)}">${signedPure(pr.afterWeOweT)} g</div><div class="kpi-sub">Physical ${f3(pr.physT)} − We Owe ${f3(pr.weT)}</div></div>
-      ${own ? `<div class="kpi gold"><div class="kpi-label">Net Profit (Pure Added)</div><div class="kpi-val ${cls(pr.netProfit)}">${signedPure(pr.netProfit)} g</div><div class="kpi-sub">Today Net − Yesterday Net (pure g)</div></div>` : ''}
+      ${own ? `<div class="kpi gold radiant"><div class="kpi-label">Net Profit (Pure Added)</div><div class="kpi-val ${cls(pr.netProfit)}">${signedPure(pr.netProfit)} g</div><div class="kpi-sub">Today Net − Yesterday Net (pure g)</div></div>` : ''}
     </div>
     <div class="card"><div class="card-hd"><h2 class="card-title">Stock Summary · ${esc(d)}${dd.mode === 'auto' ? ' (Auto by entry date)' : dd.live ? ' (Open Day)' : ' (Closed Day)'}</h2></div><table>
       <thead><tr><th>Stage</th><th class="num">Pcs</th><th class="num">Weight g</th><th class="num">Pure g</th></tr></thead>
@@ -4897,7 +4933,10 @@ function vSRep() {
   }
   return `<div class="page-head noprint">
     <div><h1 class="page-title">Stock Report</h1><p class="page-sub">Yesterday vs Today stock, pure balance, pending reconciliation &amp; pure profit (g)</p></div>
-    <button type="button" class="btn btn-gold btn-sm" data-action="print-doc" data-src="rprint">${ICONS.print} Print Report</button>
+    <div class="flex">
+      <button type="button" class="btn btn-sec btn-sm" data-action="copy-day-sum" data-date="${esc(d)}">Copy Summary</button>
+      <button type="button" class="btn btn-gold btn-sm" data-action="print-doc" data-src="rprint">${ICONS.print} Print Report</button>
+    </div>
   </div><div id="rprint">${dateBar(d)}${body}${salesOn(d, bills)}</div>`;
 }
 
@@ -4926,11 +4965,22 @@ function vDaily() {
     const bp = n(b.prof);
     return `<tr><td class="bold">#${b.no}</td><td>${esc(b.name)}</td><td class="num">${f3(b.pure)}</td>${own ? `<td class="num bold ${bp !== 0 ? cls(bp) : 'mut'}">${bp !== 0 ? f3(bp) : '—'}</td>` : ''}</tr>`;
   }).join('');
+  const dHeroStats = [
+    { label: 'Sales Pure', val: `${f3(spSales.totPure)} g`, sub: `${bills.length} bill(s) · ${spSales.totPcs} pcs` },
+    { label: 'Today Stock Pure', val: `${f3(tp)} g`, sub: `Hand Pure: ${f3(pr.handT)} g` },
+    { label: 'After We Owe', val: `${signedPure(pr.afterWeOweT)} g`, sub: `They ${f3(pr.theyT)} · We ${f3(pr.weT)}` }
+  ];
+  if (own) dHeroStats.push({ label: 'Net Pure Profit', val: `${signedPure(pr.netProfit)} g`, sub: `Bill margin: ${f3(spSales.totProfG)} g` });
   return `<div class="page-head noprint">
     <div><h1 class="page-title">Daily Report</h1><p class="page-sub">Yesterday vs Today stock, pure balance, pending reconciliation, holders &amp; pure profit (g)</p></div>
-    <button type="button" class="btn btn-gold btn-sm" data-action="print-doc" data-src="rprint">${ICONS.print} Print Report</button>
+    <div class="flex">
+      <button type="button" class="btn btn-sec btn-sm" data-action="copy-day-sum" data-date="${esc(d)}">Copy Summary</button>
+      <button type="button" class="btn btn-gold btn-sm" data-action="print-doc" data-src="rprint">${ICONS.print} Print Report</button>
+    </div>
   </div>
   <div id="rprint">${dateBar(d)}
+    ${reportHeroHTML({ title: `Daily Executive Report · ${d}`, sub: 'Pure-gold movement, physical balance, holders & reconciliation (g only)', badge: dd && dd.mode === 'auto' ? 'Auto Entry Date' : dd && dd.live ? 'Open Day' : 'Closed Day', stats: dHeroStats })}
+    ${hasG ? pureFlowStripHTML({ yp, ap, sp, xp, tp }) : ''}
     <div class="kpi-grid">
       <div class="kpi"><div class="kpi-label">Yesterday Pcs</div><div class="kpi-val">${yq}</div><div class="kpi-sub">Opening pieces</div></div>
       <div class="kpi pos-top"><div class="kpi-label">Today Pcs</div><div class="kpi-val pos">${tq}</div><div class="kpi-sub">+${aq} added · −${sq} sold</div></div>
@@ -6217,8 +6267,14 @@ function vAnalytics() {
     </div>
   </div>
 
+  ${reportHeroHTML({ title: 'Executive Analytics Snapshot', sub: A.isAll ? 'All recorded ledger history' : `Rolling ${A.rDays}-day pure-gold performance & exposure since ${A.cutoff}`, badge: A.insights.some(x => x.sev === 'err') ? 'Action Alert' : A.insights.some(x => x.sev === 'warn') ? 'Watchlist' : 'Healthy', stats: [
+    { label: 'Sales Pure', val: `${f3(A.sp.totPure)} g`, sub: `${A.bills.length} bill(s)` },
+    { label: 'Pure Recovery', val: A.sp.totPure > 0 ? `${A.recoveryPct.toFixed(1)}%` : '—', sub: `${f3(A.recPure)} g received` },
+    { label: 'Net Position', val: `${signedPure(A.netPosition)} g`, sub: 'Stock + Hand + Recv − Pay' },
+    ...(own ? [{ label: 'Margin Profit', val: `${f3(A.sp.totProfG)} g`, sub: 'Touch spread pure g' }] : [])
+  ] })}
   <div class="kpi-grid">
-    <div class="kpi pos-top"><div class="kpi-label">Sales Pure</div><div class="kpi-val pos">${f3(A.sp.totPure)} g</div><div class="kpi-sub">${A.bills.length} bill(s) · ${f3(A.sp.totGms)} g gross</div></div>
+    <div class="kpi pos-top radiant"><div class="kpi-label">Sales Pure</div><div class="kpi-val pos">${f3(A.sp.totPure)} g</div><div class="kpi-sub">${A.bills.length} bill(s) · ${f3(A.sp.totGms)} g gross</div></div>
     <div class="kpi"><div class="kpi-label">Avg Bill Size</div><div class="kpi-val">${f3(A.avgBillPure)} g</div><div class="kpi-sub">${A.sp.totPcs} pcs sold in window</div></div>
     <div class="kpi ${A.recoveryPct >= 70 ? 'pos-top' : 'gold'}"><div class="kpi-label">Pure Recovery</div><div class="kpi-val">${A.sp.totPure > 0 ? A.recoveryPct.toFixed(1) + '%' : '—'}</div><div class="kpi-sub">${f3(A.recPure)} g received vs billed</div></div>
     <div class="kpi gold"><div class="kpi-label">Net Gold Position</div><div class="kpi-val ${cls(A.netPosition)}">${signedPure(A.netPosition)} g</div><div class="kpi-sub">Stock + Hand + Recv − Payable</div></div>
@@ -6348,6 +6404,11 @@ function vRep() {
         <button type="button" class="btn btn-gold btn-sm" data-action="print-doc" data-src="mprint">${ICONS.print} Print</button>
       </div>
     </div>
+    ${reportHeroHTML({ title: `Monthly Sales & Profit · ${ym}`, sub: `${mBills.length} saved bill(s) · ${mStats.totPcs} pcs sold`, badge: 'Monthly Statement', stats: [
+      { label: 'Sales Pure', val: `${f3(mStats.totPure)} g`, sub: `${f3(mStats.totGms)} g gross` },
+      { label: 'Bills Value', val: rs(mAmt), sub: `${mBills.length} bill(s)` },
+      ...(own ? [{ label: 'Monthly Profit', val: `${f3(mStats.totProfG)} g`, sub: rs(mStats.totProfRs) }] : [])
+    ] })}
     <div class="kpi-grid">
       <div class="kpi"><div class="kpi-label">Bills This Month</div><div class="kpi-val">${mBills.length}</div><div class="kpi-sub">${rs(mAmt)} net due</div></div>
       <div class="kpi"><div class="kpi-label">Total Sales (Gross)</div><div class="kpi-val">${f3(mStats.totGms)} g</div><div class="kpi-sub">${mStats.totPcs} pcs sold</div></div>
@@ -7203,7 +7264,23 @@ function buildPrintDocument({ title, mode, bodyHTML, w, h }) {
     .copy .cols > div { flex: 1; }
     .copy .sig { display: flex; justify-content: space-between; font-size: 8pt; margin-top: 6mm; padding-top: 1mm; }
   ` : `
-    body { font-size: 9pt; line-height: 1.35; padding: 0; }
+    body { font-size: 8.8pt; line-height: 1.35; padding: 0; color: #111; }
+    .rep-hero { border: 2px solid #13613c; border-top: 5px solid #13613c; border-bottom: 2px solid #a87e24; padding: 10px 12px; margin-bottom: 10px; background: #f8f6f0 !important; color: #111 !important; break-inside: avoid; }
+    .rep-hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+    .rep-hero-brand { font-size: 7.5pt; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: #13613c; }
+    .rep-hero h2 { margin: 2px 0; font-family: Georgia, serif; font-size: 13pt; color: #111; }
+    .rep-hero-sub { font-size: 8pt; color: #333; }
+    .rep-hero-badge { font-size: 7pt; font-weight: 700; text-transform: uppercase; border: 1px solid #a87e24; padding: 2px 7px; color: #111; }
+    .rep-hero-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 8px; padding-top: 6px; border-top: 1px solid #c9b98c; }
+    .rep-hero-stat { border: 1px solid #d5ccb7; padding: 4px 6px; background: #fff; }
+    .rep-hero-stat .lbl { font-size: 6.5pt; text-transform: uppercase; font-weight: 700; color: #555; }
+    .rep-hero-stat .val { font-size: 10.5pt; font-weight: 700; color: #111; }
+    .rep-hero-stat .sub { font-size: 6.8pt; color: #555; }
+    .rep-flow-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; margin-bottom: 8px; break-inside: avoid; }
+    .rep-flow-cell { border: 1px solid #888; padding: 5px 6px; background: #fff; }
+    .rep-flow-cell .lbl { font-size: 6.5pt; text-transform: uppercase; font-weight: 700; color: #444; }
+    .rep-flow-cell .val { font-size: 9pt; font-weight: 700; color: #111; }
+    .rep-flow-bar { display: none; }
     .card { border: 1px solid #333; padding: 8px 10px; margin-bottom: 8px; background: #fff; }
     .card-hd { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; border-bottom: 1px solid #999; padding-bottom: 4px; }
     .card-title { margin: 0; font-size: 11pt; display: flex; align-items: center; gap: 6px; color: #000; }
@@ -7673,6 +7750,27 @@ document.addEventListener('click', ev => {
     case 'audit-cat': { const cat = String(btn.dataset.cat || 'all'); if (cat === 'security' && !isAdmin()) { toast('Security logs are restricted to Admin only.', 'err'); break; } auditCat = cat; render(); break; }
     case 'export-bills': exportCSV(`SRI_MBS_bills_${today()}.csv`, ['No', 'Date', 'Time', 'Code', 'Customer', 'Pcs', 'Pure_g', 'KP_g', 'HM_Rs', 'Prev_g', 'Bal_g', 'Amount_Rs'], D.bills.map(b => [b.no, b.date, b.time || '', b.code, b.name, b.pcs, f3(b.pure), f3(b.kp), b.hmRs, f3(b.prev), f3(b.bal), b.amt])); break;
     case 'export-cust': exportCSV(`SRI_MBS_customers_${today()}.csv`, ['Code', 'Name', 'Address', 'City', 'Pin', 'Phone', 'Pending_g'], D.customers.map(c => [c.code, c.name, c.addr, c.city, c.pin, c.phone, f3(c.bal)])); break;
+    case 'copy-day-sum': copyDayPureSummary(btn.dataset.date || rdate || today()); break;
+    case 'copy-bills-sum': {
+      const list = D.bills.filter(b => hit(`${b.no} ${b.name} ${b.code} ${b.date}`));
+      const tp = list.reduce((a, b) => a + n(b.pure), 0);
+      const tAmt = list.reduce((a, b) => a + n(b.amt), 0);
+      const lines = [`${SET().name || 'SRI MBS CHAINS'} — Bills Summary (${today()})`, `Bills: ${list.length} | Total Pure: ${f3(tp)} g | Net Due: ${rs(tAmt)}`];
+      if (canSeeProfit()) lines.push(`Total Profit: ${f3(list.reduce((a, b) => a + n(b.prof), 0))} g`);
+      copyToClipboard(lines.join('\n'), 'Bills summary copied!');
+      break;
+    }
+    case 'copy-pend-sum': {
+      const pt = pendTotals();
+      const lines = [
+        `${SET().name || 'SRI MBS CHAINS'} — Pending Summary (${today()})`,
+        `They Owe Us: ${f3(pt.theyT)} g (Yest: ${f3(pt.theyY)} g)`,
+        `We Owe Them: ${f3(pt.weT)} g (Yest: ${f3(pt.weY)} g)`,
+        `Net Pending: ${signedPure(pt.pendT)} g | Hand Pure: ${f3(D.hand || 0)} g`
+      ];
+      copyToClipboard(lines.join('\n'), 'Pending summary copied!');
+      break;
+    }
     case 'print-pend': printPendingReport(); break;
     case 'export-pend': {
       const H = [...D.customers.map(c => [c, 'Customer']), ...D.pending.map(p => [p, 'Pending'])].filter(([h]) => Math.abs(n(h.bal)) > 1e-6 || Math.abs(n(h.yb)) > 1e-6);
@@ -7820,6 +7918,14 @@ document.addEventListener('keydown', ev => {
     toast('Ledger locked.', 'info');
     switchShopUser();
     return;
+  }
+  if (ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && me && D && shopSession && !shopSession.forceChange) {
+    const tag = (ev.target && ev.target.tagName || '').toLowerCase();
+    if (!['input', 'textarea', 'select'].includes(tag) && SHORTCUT_MAP[ev.key]) {
+      ev.preventDefault();
+      go(SHORTCUT_MAP[ev.key]);
+      return;
+    }
   }
   if (ev.key === 'Escape') {
     if (printPreviewState) { closePrintPreview(); return; }
